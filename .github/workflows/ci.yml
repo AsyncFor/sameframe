@@ -9,10 +9,6 @@ on:
     paths-ignore: ['**.md']
   workflow_dispatch:
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 permissions:
   contents: read
 
@@ -25,44 +21,60 @@ env:
 
 jobs:
   windows:
+    strategy:
+      matrix:
+        task: [lint, build]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
-      - run: cargo build --release
-      - uses: actions/upload-artifact@v7
+        with:
+          key: ${{ matrix.task }}
+      - if: matrix.task == 'lint'
+        run: cargo fmt --all --check
+      - if: matrix.task == 'lint'
+        run: cargo clippy --all-targets -- -D warnings
+      - if: matrix.task == 'lint'
+        run: cargo test
+      - if: matrix.task == 'build'
+        run: cargo build --release
+      - if: matrix.task == 'build'
+        uses: actions/upload-artifact@v7
         with:
           name: windows
           path: target/release/sameframe.exe
 
-  # The Linux jobs build inside the distribution the binaries run on.
+  # The Linux binaries are built on the distribution they run on.
   linux:
-    runs-on: ubuntu-latest
-    container: ubuntu:26.04
+    strategy:
+      matrix:
+        task: [lint, build]
+    runs-on: ubuntu-26.04
     steps:
-      - run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl build-essential pkg-config \
-            libegl-dev libwayland-dev libxkbcommon-dev
       - uses: actions/checkout@v7
       - run: |
-          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal -c clippy
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libegl-dev libwayland-dev libxkbcommon-dev
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy -p sameframe-compositor -p sameframe-bench --all-targets -- -D warnings
-      - run: cargo build --release -p sameframe-compositor -p sameframe-bench
-      - uses: actions/upload-artifact@v7
+        with:
+          key: ${{ matrix.task }}
+      - if: matrix.task == 'lint'
+        run: |
+          rustup component add clippy
+          cargo clippy -p sameframe-compositor -p sameframe-bench --all-targets -- -D warnings
+      - if: matrix.task == 'build'
+        run: cargo build --release -p sameframe-compositor -p sameframe-bench
+      - if: matrix.task == 'build'
+        uses: actions/upload-artifact@v7
         with:
           name: linux
           path: |
             target/release/sameframe-compositor
             target/release/sameframe-bench
 
-  # Mesa and the kernel module change rarely and take long, so their results are
-  # cached by everything that goes into them.
+  # Mesa changes rarely and takes long, so the result is cached by everything
+  # that goes into it. Built in a clean image: a runner's extra packages can
+  # conflict with `apt build-dep`.
   mesa:
     runs-on: ubuntu-latest
     container: ubuntu:26.04
@@ -89,27 +101,14 @@ jobs:
           name: mesa
           path: sameframe-mesa.tar.gz
 
+  # Quick for kernels listed in kmod/symvers; others build the whole kernel.
   kmod:
-    runs-on: ubuntu-latest
-    container: ubuntu:26.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
-      - id: cache
-        uses: actions/cache/restore@v6
-        with:
-          path: sameframefd.ko
-          key: kmod-${{ env.KERNEL_RELEASE }}-${{ hashFiles('kmod/**', 'scripts/guest/build-kmod.sh') }}
-      - if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          apt-get update
-          apt-get install -y ca-certificates
+      - run: |
           KERNEL_CONFIG=Microsoft/config-wsl bash scripts/guest/build-kmod.sh
           cp "$HOME/.cache/sameframe/kmod/module/sameframefd.ko" .
-      - if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: sameframefd.ko
-          key: ${{ steps.cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v7
         with:
           name: kmod
@@ -130,9 +129,9 @@ jobs:
       - name: Put the Linux side into sameframe.exe
         run: |
           prebuilt=bundle/prebuilt
-          mkdir -p "$prebuilt/modules/$KERNEL_RELEASE" bundle/scripts bundle/kmod dist
+          mkdir -p "$prebuilt/modules/$KERNEL_RELEASE" bundle/scripts dist
           cp -r scripts/guest bundle/scripts/
-          cp -r kmod/sameframefd bundle/kmod/
+          cp -r kmod bundle/
           cp in/linux/sameframe-compositor in/linux/sameframe-bench in/mesa/sameframe-mesa.tar.gz "$prebuilt"
           cp in/kmod/sameframefd.ko "$prebuilt/modules/$KERNEL_RELEASE/"
           tar -C bundle -czf bundle.tar.gz scripts kmod prebuilt

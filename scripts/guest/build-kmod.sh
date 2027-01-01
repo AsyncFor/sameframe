@@ -55,14 +55,23 @@ if [[ ! -e $tree/.prepared-$release ]]; then
 		zcat /proc/config.gz >"$tree/.config"
 	fi
 	make -C "$tree" "${mk[@]}" olddefconfig
-	make -C "$tree" "${mk[@]}" -j"$(nproc)" vmlinux modules_prepare
-	cp "$tree/vmlinux.symvers" "$tree/Module.symvers"
+	make -C "$tree" "${mk[@]}" -j"$(nproc)" modules_prepare
 	built=$(cat "$tree/include/config/kernel.release")
 	if [[ $built != "$release" ]]; then
 		echo "built kernel release $built does not match $release" >&2
 		exit 1
 	fi
 	touch "$tree/.prepared-$release"
+fi
+
+# The module needs the CRCs of the kernel symbols it imports. For known kernels
+# they are in kmod/symvers; for others the whole kernel is built to get them.
+symvers=$repo/kmod/symvers/$release.symvers
+if [[ -e $symvers ]]; then
+	cp "$symvers" "$tree/Module.symvers"
+else
+	[[ -e $tree/vmlinux.symvers ]] || make -C "$tree" "${mk[@]}" -j"$(nproc)" vmlinux
+	cp "$tree/vmlinux.symvers" "$tree/Module.symvers"
 fi
 
 rm -rf "$work/module"

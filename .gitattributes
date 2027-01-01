@@ -7,3 +7,4 @@ Makefile text eol=lf
 sameframe-run text eol=lf
 compositor-launch text eol=lf
 mesa-env text eol=lf
+*.symvers text eol=lf

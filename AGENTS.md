@@ -86,8 +86,19 @@ Kernel module:
 ## CI and releases
 
 - `KERNEL_RELEASE` in `ci.yml` selects the prebuilt module's kernel. Update it when WSL
-  ships a new kernel.
-- Mesa and the module are cached by their inputs; a cold run takes about an hour.
+  ships a new kernel, and add that kernel's CRCs (below). Without them every build
+  compiles the whole kernel, about an hour on a hosted runner.
+- `kmod/symvers/<release>.symvers` holds the CRCs of the symbols the module imports. To
+  make one, run `build-kmod.sh` on that kernel without the file, then in WSL:
+  ```sh
+  work=~/.cache/sameframe/kmod
+  modprobe --dump-modversions $work/module/sameframefd.ko |
+    awk 'NR == FNR { used[$2]; next } $2 in used' - $work/linux-msft-wsl-*/Module.symvers \
+    >kmod/symvers/$(uname -r).symvers
+  ```
+  A module that starts importing a new symbol fails with `undefined!`: regenerate the file.
+- Mesa is cached by its patches and build script.
+- Do not add a `concurrency` group that cancels runs.
 - A release is one `sameframe.exe` with a tarball of `scripts/guest`, `kmod` and
   `prebuilt/` appended, followed by its length and `SFBUNDLE`
   (`crates/host/src/install.rs`).
