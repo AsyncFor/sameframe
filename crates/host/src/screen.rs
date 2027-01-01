@@ -1,6 +1,7 @@
 //! The primary monitor, which the guest's single output mirrors.
 
 use anyhow::{Context, Result};
+use sameframe_protocol::Screen;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::{
     DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW, GetMonitorInfoW,
@@ -8,7 +9,6 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::core::PCWSTR;
-use wslg_protocol::Screen;
 
 pub fn primary() -> Result<Screen> {
     // SAFETY: plain queries; the structures carry their own size.

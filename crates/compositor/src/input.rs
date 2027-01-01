@@ -4,6 +4,7 @@
 //! the window geometry origin at the host window's client origin. The host reports
 //! positions over popups in their toplevel's space.
 
+use sameframe_protocol::WindowId;
 use smithay::backend::input::{Axis, AxisSource, ButtonState, KeyState};
 use smithay::desktop::{PopupManager, WindowSurfaceType, utils::under_from_surface_tree};
 use smithay::input::keyboard::{FilterResult, Keycode, XkbConfig};
@@ -11,7 +12,6 @@ use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
-use wslg_protocol::WindowId;
 
 use crate::state::State;
 use crate::window::Role;

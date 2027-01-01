@@ -3,6 +3,7 @@
 use std::cell::Cell;
 
 use anyhow::{Context, Result, bail};
+use sameframe_protocol::Cursor;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
@@ -17,7 +18,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetCursor, WindowFromPoint,
 };
 use windows::core::PCWSTR;
-use wslg_protocol::Cursor;
 
 thread_local! {
     static CURRENT: Cell<HCURSOR> = Cell::new(system(IDC_ARROW));

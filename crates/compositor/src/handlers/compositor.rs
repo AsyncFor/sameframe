@@ -1,3 +1,4 @@
+use sameframe_protocol::{Popup, ToHost, WindowId};
 use smithay::backend::renderer::utils::{on_commit_buffer_handler, with_renderer_surface_state};
 use smithay::backend::renderer::{BufferType, buffer_type};
 use smithay::reexports::wayland_server::Client;
@@ -9,7 +10,6 @@ use smithay::wayland::compositor::{
 };
 use smithay::wayland::shm::{ShmHandler, ShmState};
 use smithay::{delegate_compositor, delegate_shm};
-use wslg_protocol::{Popup, ToHost, WindowId};
 
 use crate::state::{ClientState, State};
 use crate::window::{Role, wants_frame};

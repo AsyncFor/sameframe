@@ -15,7 +15,7 @@ use smithay::wayland::shell::xdg::{
     XdgToplevelSurfaceData,
 };
 use smithay::{delegate_xdg_decoration, delegate_xdg_shell};
-use wslg_protocol::{ToHost, WindowId, to_logical};
+use sameframe_protocol::{ToHost, WindowId, to_logical};
 
 use crate::state::State;
 use crate::window::{HostWindow, Role};

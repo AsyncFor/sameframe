@@ -4,6 +4,6 @@
 *.h text eol=lf
 *.service text eol=lf
 Makefile text eol=lf
-wslg-run text eol=lf
+sameframe-run text eol=lf
 compositor-launch text eol=lf
 mesa-env text eol=lf

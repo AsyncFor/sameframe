@@ -4,8 +4,8 @@ use std::io::{BufRead, Write};
 use std::os::fd::AsRawFd;
 
 use anyhow::{Context, Result, bail};
+use sameframe_protocol::{ToHost, VERSION};
 use smithay::wayland::socket::ListeningSocketSource;
-use wslg_protocol::{ToHost, VERSION};
 
 use crate::claim;
 use crate::doctor;
@@ -13,8 +13,8 @@ use crate::gfx::Gfx;
 use crate::net;
 use crate::state;
 
-const USAGE: &str = "usage: wslg-compositor --port PORT [--doctor pixels|loop]\n       \
-                     wslg-compositor --claim TOKEN";
+const USAGE: &str = "usage: sameframe-compositor --port PORT [--doctor pixels|loop]\n       \
+                     sameframe-compositor --claim TOKEN";
 
 pub fn run() -> Result<()> {
     let mut args = std::env::args().skip(1);
@@ -39,8 +39,8 @@ pub fn run() -> Result<()> {
 
     let token = read_token()?;
     let listener = net::listen(port)?;
-    let socket = ListeningSocketSource::with_name("wslg-0")
-        .context("cannot create the Wayland socket wslg-0; already running?")?;
+    let socket = ListeningSocketSource::with_name("sameframe-0")
+        .context("cannot create the Wayland socket sameframe-0; already running?")?;
     let claim = claim::Device::open()?;
     let gfx = Gfx::new()?;
 

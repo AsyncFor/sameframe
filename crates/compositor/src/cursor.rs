@@ -2,13 +2,13 @@
 
 use std::sync::Mutex;
 
+use sameframe_protocol::{Cursor, ToHost};
 use smithay::backend::renderer::utils::with_renderer_surface_state;
 use smithay::input::pointer::{CursorIcon, CursorImageAttributes, CursorImageStatus};
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::{wl_shm, wl_surface::WlSurface};
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::shm::with_buffer_contents;
-use wslg_protocol::{Cursor, ToHost};
 
 use crate::state::State;
 

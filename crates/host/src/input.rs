@@ -5,6 +5,7 @@
 
 use std::cell::{Cell, RefCell};
 
+use sameframe_protocol::ToGuest;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, GetKeyboardLayoutNameW, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, ReleaseCapture,
@@ -18,7 +19,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_RBUTTONUP, WM_SETFOCUS, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
     WM_XBUTTONUP,
 };
-use wslg_protocol::ToGuest;
 
 use crate::cursor;
 use crate::window::{self, Intent, WindowData};
@@ -93,7 +93,7 @@ fn xkb_layout(klid: &[u16; 9]) -> (String, String) {
         "00000411" => ("jp", ""),
         "00000412" => ("kr", ""),
         _ => {
-            eprintln!("wslg-host: unknown keyboard layout {klid}, using us; see --xkb-layout");
+            eprintln!("sameframe-host: unknown keyboard layout {klid}, using us; see --xkb-layout");
             ("us", "")
         }
     };

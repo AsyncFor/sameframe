@@ -10,11 +10,11 @@ use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
+use sameframe_protocol::{Decoder, PORT, Screen, ToGuest, ToHost, VERSION, encode};
 use windows::Win32::Networking::WinSock::{
     SOCK_STREAM, SOCKADDR, WSADATA, WSAGetLastError, WSAStartup, closesocket, connect, socket,
 };
 use windows::core::GUID;
-use wslg_protocol::{Decoder, PORT, Screen, ToGuest, ToHost, VERSION, encode};
 
 use crate::events::{Event, Events};
 
@@ -69,7 +69,7 @@ impl Guest {
     /// everything it sends after that arrives on `events`.
     pub fn start(session: Session, vm: GUID, events: Events) -> Result<(Self, String)> {
         let mut command = wsl(session.distro);
-        command.args(["/opt/wslg-rs/bin/compositor-launch", "--port"]);
+        command.args(["/opt/sameframe/bin/compositor-launch", "--port"]);
         command.arg(PORT.to_string());
         if let Some(stage) = session.doctor {
             command.args(["--doctor", stage]);
@@ -158,7 +158,7 @@ impl Guest {
                     out.clear();
                     // A failed write shows up at the reader as a closed connection.
                     if let Err(error) = encode(&message, &mut out) {
-                        eprintln!("wslg-host: cannot encode {message:?}: {error}");
+                        eprintln!("sameframe-host: cannot encode {message:?}: {error}");
                     } else if (&*socket).write_all(&out).is_err() {
                         break;
                     }

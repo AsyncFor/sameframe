@@ -1,10 +1,10 @@
 //! A window's presentation swapchain and its generations of shared textures.
 
 use anyhow::{Context, Result};
+use sameframe_protocol::RING;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::CompositionSwapchain::IPresentationBuffer;
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
-use wslg_protocol::RING;
 
 use crate::d3d::Gpu;
 use crate::present::{self, Composition, Presenter};

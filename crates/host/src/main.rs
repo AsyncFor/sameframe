@@ -1,4 +1,4 @@
-//! Windows side of wslg-rs: shows WSL Wayland windows as native windows.
+//! Windows side of sameframe: shows WSL Wayland windows as native windows.
 
 mod alloc;
 mod cursor;
@@ -25,7 +25,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION};
 
-const USAGE: &str = "usage: wslg-host [run|doctor [--stage present|duplicate|claim|pixels|loop]] \
+const USAGE: &str = "usage: sameframe-host [run|doctor [--stage present|duplicate|claim|pixels|loop]] \
                      [--distro NAME] [--xkb-layout L[:V]]";
 
 pub struct Options {
@@ -38,7 +38,7 @@ fn main() -> ExitCode {
     match start() {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("wslg-host: {error:#}");
+            eprintln!("sameframe-host: {error:#}");
             ExitCode::FAILURE
         }
     }

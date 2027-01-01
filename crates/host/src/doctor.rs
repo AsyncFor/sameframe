@@ -1,4 +1,4 @@
-//! `wslg-host doctor`: checks every assumption the design rests on, so a Windows or WSL
+//! `sameframe-host doctor`: checks every assumption the design rests on, so a Windows or WSL
 //! update that breaks one is reported by name.
 
 use std::process::ExitCode;
@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use sameframe_protocol::{DOCTOR_FRAMES, ToGuest, ToHost, WindowId, doctor_color};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_TEXTURE2D_DESC,
@@ -20,7 +21,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 use windows::core::{GUID, w};
-use wslg_protocol::{DOCTOR_FRAMES, ToGuest, ToHost, WindowId, doctor_color};
 
 use crate::Options;
 use crate::alloc::{Allocator, Request};
@@ -36,9 +36,9 @@ use crate::surface::Surface;
 pub enum Stage {
     /// DWM shows textures created by D3D12.
     Present,
-    /// `D3DKMTDuplicateHandle` reaches the guest. Only meaningful without `wslgfd`.
+    /// `D3DKMTDuplicateHandle` reaches the guest. Only meaningful without `sameframefd`.
     Duplicate,
-    /// `wslgfd` turns a token into a dxg resource fd.
+    /// `sameframefd` turns a token into a dxg resource fd.
     Claim,
     /// The guest renders into shared textures and the host reads the pixels back.
     Pixels,
@@ -112,7 +112,7 @@ impl TestWindow {
             // SAFETY: forwarding the message unchanged.
             unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
         }
-        let class = w!("wslg-doctor");
+        let class = w!("sameframe-doctor");
         // SAFETY: the class and window outlive nothing they reference.
         unsafe {
             let instance = GetModuleHandleW(None)?.into();
@@ -126,7 +126,7 @@ impl TestWindow {
             let hwnd = CreateWindowExW(
                 WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST,
                 class,
-                w!("wslg-host doctor"),
+                w!("sameframe-host doctor"),
                 WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
@@ -211,7 +211,7 @@ fn present_stage() -> Result<()> {
     let window = TestWindow::new()?;
     let presenter = Presenter::new(&gpu, &composition, window.hwnd)?;
     let mut buffers = Vec::new();
-    for _ in 0..wslg_protocol::RING {
+    for _ in 0..sameframe_protocol::RING {
         let buffer = Allocation::new(&gpu.d3d12, window.width, window.height)?.open(&gpu)?;
         let presentation = presenter.add_buffer(&buffer.texture)?;
         let mut view = None;
@@ -277,7 +277,7 @@ fn duplicate_stage(options: &Options) -> Result<()> {
     let elapsed = start.elapsed();
     let after = messages()?;
     match result {
-        Ok(token) => bail!("duplication succeeded (token {token}); is wslgfd loaded?"),
+        Ok(token) => bail!("duplication succeeded (token {token}); is sameframefd loaded?"),
         Err(error) if after > before => {
             println!("doctor: duplicate: failed after {elapsed:.1?} as expected: {error:#}");
             Ok(())
@@ -293,7 +293,7 @@ fn claim_stage(options: &Options) -> Result<()> {
     let token = allocation.duplicate_into(vm)?;
     let mut claim = guest::wsl(&options.distro);
     claim.args([
-        "/opt/wslg-rs/bin/wslg-compositor",
+        "/opt/sameframe/bin/sameframe-compositor",
         "--claim",
         &token.to_string(),
     ]);

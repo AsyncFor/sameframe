@@ -3,8 +3,8 @@
 use std::os::fd::OwnedFd;
 
 use anyhow::{Context, Result};
+use sameframe_protocol::RING;
 use smithay::backend::allocator::dmabuf::Dmabuf;
-use wslg_protocol::RING;
 
 use crate::claim;
 use crate::gfx;

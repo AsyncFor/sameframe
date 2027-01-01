@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use sameframe_protocol::{ToHost, WindowId};
 use smithay::backend::renderer::Bind;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::Kind;
@@ -14,7 +15,6 @@ use smithay::backend::renderer::utils::{Buffer, RendererSurfaceStateUserData};
 use smithay::desktop::utils::{send_frames_surface_tree, with_surfaces_surface_tree};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Physical, Point, Size, Transform};
-use wslg_protocol::{ToHost, WindowId};
 
 use crate::fence::Waiter;
 use crate::gfx::Gfx;

@@ -1,8 +1,8 @@
 //! What the host asks of the compositor.
 
 use anyhow::{Result, bail};
+use sameframe_protocol::{Rect, ToGuest, ToHost, WindowId, to_logical};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
-use wslg_protocol::{Rect, ToGuest, ToHost, WindowId, to_logical};
 
 use crate::buffers::Ring;
 use crate::state::State;
@@ -134,7 +134,7 @@ impl State {
         }
     }
 
-    fn buffers(&mut self, id: WindowId, generation: u32, tokens: [u64; wslg_protocol::RING]) {
+    fn buffers(&mut self, id: WindowId, generation: u32, tokens: [u64; sameframe_protocol::RING]) {
         let pending = self
             .windows
             .get(&id)

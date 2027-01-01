@@ -1,5 +1,6 @@
 //! A Wayland surface tree shown in its own host window.
 
+use sameframe_protocol::{Rect, to_physical};
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::utils::with_renderer_surface_state;
 use smithay::desktop::utils::bbox_from_surface_tree;
@@ -13,7 +14,6 @@ use smithay::wayland::fractional_scale::with_fractional_scale;
 use smithay::wayland::shell::xdg::{
     PopupSurface, SurfaceCachedState, ToplevelSurface, XdgPopupSurfaceData, XdgToplevelSurfaceData,
 };
-use wslg_protocol::{Rect, to_physical};
 
 use crate::buffers::Ring;
 

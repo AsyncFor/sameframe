@@ -1,12 +1,12 @@
 [package]
-name = "wslg-compositor"
+name = "sameframe-compositor"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-wslg-protocol = { path = "../protocol" }
+sameframe-protocol = { path = "../protocol" }
 
 [target.'cfg(target_os="linux")'.dependencies]
 anyhow = "1.0.106"

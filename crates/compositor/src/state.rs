@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow};
+use sameframe_protocol::{Rect, Screen, ToHost, WindowId};
 use smithay::backend::allocator::{Format, Fourcc, Modifier};
 use smithay::desktop::PopupManager;
 use smithay::input::keyboard::XkbConfig;
@@ -29,7 +30,6 @@ use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shm::ShmState;
 use smithay::wayland::socket::ListeningSocketSource;
 use smithay::wayland::viewporter::ViewporterState;
-use wslg_protocol::{Rect, Screen, ToHost, WindowId};
 
 use crate::claim;
 use crate::fence::Waiter;
@@ -120,7 +120,7 @@ impl Client for State {
         &mut self.link
     }
 
-    fn message(&mut self, message: wslg_protocol::ToGuest) -> Result<()> {
+    fn message(&mut self, message: sameframe_protocol::ToGuest) -> Result<()> {
         self.host_message(message)
     }
 
@@ -132,11 +132,11 @@ impl Client for State {
 
 fn output(screen: Screen, display: &DisplayHandle) -> Output {
     let output = Output::new(
-        "WSLG-1".into(),
+        "SAMEFRAME-1".into(),
         PhysicalProperties {
             size: (0, 0).into(),
             subpixel: Subpixel::Unknown,
-            make: "wslg-rs".into(),
+            make: "sameframe".into(),
             model: "Windows".into(),
         },
     );
@@ -194,7 +194,7 @@ pub fn run(
     CursorShapeManagerState::new::<State>(&dh);
     let data_device = DataDeviceState::new::<State>(&dh);
     let mut seat_state = SeatState::new();
-    let mut seat = seat_state.new_wl_seat(&dh, "wslg");
+    let mut seat = seat_state.new_wl_seat(&dh, "sameframe");
     seat.add_keyboard(
         XkbConfig {
             layout: &hello.xkb_layout,

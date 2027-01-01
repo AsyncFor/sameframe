@@ -8,14 +8,14 @@ if [ "$1" = --system-mesa ]; then
 	shift
 fi
 if [ $# -eq 0 ]; then
-	echo "usage: wslg-run [--system-mesa] COMMAND [ARGS...]" >&2
+	echo "usage: sameframe-run [--system-mesa] COMMAND [ARGS...]" >&2
 	exit 2
 fi
 if [ "$mesa" = patched ]; then
-	. /opt/wslg-rs/bin/mesa-env
+	. /opt/sameframe/bin/mesa-env
 fi
 exec env -u DISPLAY \
-	WAYLAND_DISPLAY="/run/user/$(id -u)/wslg-0" \
+	WAYLAND_DISPLAY="/run/user/$(id -u)/sameframe-0" \
 	GDK_BACKEND=wayland \
 	QT_QPA_PLATFORM=wayland \
 	"$@"

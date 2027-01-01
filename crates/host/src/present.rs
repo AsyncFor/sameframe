@@ -4,6 +4,7 @@
 use std::ffi::c_void;
 
 use anyhow::{Context, Result, bail};
+use sameframe_protocol::WindowId;
 use windows::Win32::Foundation::{HANDLE, HWND, INVALID_HANDLE_VALUE, POINT, RECT};
 use windows::Win32::Graphics::CompositionSwapchain::{
     CreatePresentationFactory, IPresentationBuffer, IPresentationFactory, IPresentationManager,
@@ -25,7 +26,6 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::Interface;
 use windows_numerics::Matrix3x2;
-use wslg_protocol::WindowId;
 
 use crate::d3d::Gpu;
 use crate::events::{Event, Events};

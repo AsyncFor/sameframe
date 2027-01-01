@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use wslg_protocol::ToHost;
+use sameframe_protocol::ToHost;
 
 use crate::alloc::Allocated;
 
@@ -11,7 +11,7 @@ pub enum Event {
     Message(ToHost),
     Allocated(Allocated),
     /// A window's presentation manager was lost and must be rebuilt.
-    Lost(wslg_protocol::WindowId),
+    Lost(sameframe_protocol::WindowId),
     /// The guest connection ended; the reason, if it was not a clean close.
     Disconnected(Option<anyhow::Error>),
 }

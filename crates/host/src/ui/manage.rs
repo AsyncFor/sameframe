@@ -1,6 +1,7 @@
 //! Window management: both directions of size, state, decorations and popups.
 
 use anyhow::{Context, Result};
+use sameframe_protocol::{Popup, Rect, ToGuest, WindowId};
 use windows::Win32::Foundation::{LPARAM, POINT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, ReleaseCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -11,7 +12,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow, WINDOWPLACEMENT,
     WM_NCLBUTTONDOWN, WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
-use wslg_protocol::{Popup, Rect, ToGuest, WindowId};
 
 use super::{Ui, Window, attach};
 use crate::input;

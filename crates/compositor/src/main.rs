@@ -1,4 +1,4 @@
-//! Linux side of wslg-rs: a Wayland compositor that renders into textures shared
+//! Linux side of sameframe: a Wayland compositor that renders into textures shared
 //! with the Windows host.
 
 #[cfg(target_os = "linux")]
@@ -41,13 +41,13 @@ fn main() -> std::process::ExitCode {
         .with(
             tracing_subscriber::filter::Targets::new()
                 .with_default(tracing::Level::WARN)
-                .with_target("wslg_compositor", tracing::Level::INFO),
+                .with_target("sameframe_compositor", tracing::Level::INFO),
         )
         .init();
     match start::run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("wslg-compositor: {error:#}");
+            eprintln!("sameframe-compositor: {error:#}");
             std::process::ExitCode::FAILURE
         }
     }
@@ -55,6 +55,6 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(not(target_os = "linux"))]
 fn main() {
-    eprintln!("wslg-compositor runs inside WSL");
+    eprintln!("sameframe-compositor runs inside WSL");
     std::process::exit(1);
 }

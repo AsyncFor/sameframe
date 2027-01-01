@@ -1,4 +1,4 @@
-//! `wslg-host run`: the UI thread owning every window.
+//! `sameframe-host run`: the UI thread owning every window.
 
 mod manage;
 
@@ -11,6 +11,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
+use sameframe_protocol::{ToGuest, ToHost, WindowId};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
@@ -24,7 +25,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TranslateMessage, WINDOWPLACEMENT, WM_APP, WNDCLASSEXW,
 };
 use windows::core::{HSTRING, w};
-use wslg_protocol::{ToGuest, ToHost, WindowId};
 
 use crate::Options;
 use crate::alloc::{Allocated, Allocator, Request};
@@ -166,7 +166,7 @@ pub fn run(options: &Options) -> Result<()> {
         // SAFETY: posting to a window; it may already be gone at exit.
         let _ = unsafe { PostMessageW(Some(HWND(address as _)), WM_TICK, WPARAM(0), LPARAM(0)) };
     })?;
-    println!("wslg-host: connected to the compositor on {renderer}");
+    println!("sameframe-host: connected to the compositor on {renderer}");
 
     let ui = Box::into_raw(Box::new(RefCell::new(Ui {
         guest,
@@ -235,7 +235,7 @@ fn message_window() -> Result<HWND> {
     // SAFETY: a class with a static name and procedure, and one window of it.
     unsafe {
         let instance = GetModuleHandleW(None)?.into();
-        let class = w!("wslg-host");
+        let class = w!("sameframe-host");
         RegisterClassExW(&WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(procedure),
@@ -318,7 +318,7 @@ impl Ui {
             Event::Allocated(allocated) => self.allocated(allocated),
             Event::Lost(id) => self.rebuild(id)?,
             Event::Disconnected(error) => {
-                println!("wslg-host: the compositor closed the connection");
+                println!("sameframe-host: the compositor closed the connection");
                 self.quit(error);
             }
         }
@@ -347,7 +347,7 @@ impl Ui {
                     && !app_id.is_empty()
                     && let Err(error) = set_app_id(w.hwnd, &app_id)
                 {
-                    eprintln!("wslg-host: cannot set the taskbar identity: {error:#}");
+                    eprintln!("sameframe-host: cannot set the taskbar identity: {error:#}");
                 }
             }
             ToHost::AllocBuffers {
@@ -404,7 +404,7 @@ impl Ui {
             ToHost::Minimize { window } => self.minimize(window),
             ToHost::Cursor(cursor) => {
                 if let Err(error) = cursor::set(&cursor) {
-                    eprintln!("wslg-host: {error:#}");
+                    eprintln!("sameframe-host: {error:#}");
                 }
             }
         }
@@ -432,7 +432,7 @@ impl Ui {
                 tokens,
             }),
             Err(error) => {
-                eprintln!("wslg-host: cannot share textures for window {window}: {error:#}");
+                eprintln!("sameframe-host: cannot share textures for window {window}: {error:#}");
                 self.guest.send(ToGuest::AllocFailed { window, generation });
             }
         }
@@ -471,7 +471,7 @@ impl Ui {
                 // SAFETY: a query of the device.
                 unsafe { self.gpu.d3d11.GetDeviceRemovedReason() }
                     .map_err(|reason| anyhow!("the graphics device was removed: {reason}"))?;
-                eprintln!("wslg-host: present failed, retrying: {error}");
+                eprintln!("sameframe-host: present failed, retrying: {error}");
                 w.retry = Some(frame);
             }
         }
@@ -577,7 +577,7 @@ fn set_app_id(window: HWND, app_id: &str) -> Result<()> {
     // SAFETY: the property store of our own window.
     unsafe {
         let store: IPropertyStore = SHGetPropertyStoreForWindow(window)?;
-        let value = PROPVARIANT::from(format!("wslg-rs.{app_id}").as_str());
+        let value = PROPVARIANT::from(format!("sameframe.{app_id}").as_str());
         store.SetValue(&PKEY_AppUserModel_ID, &value)?;
         store.Commit()?;
     }

@@ -1,12 +1,12 @@
-//! The guest half of `wslg-host doctor --stage pixels|loop`: renders into host
+//! The guest half of `sameframe-host doctor --stage pixels|loop`: renders into host
 //! textures without any Wayland client.
 
 use anyhow::{Context, Result, bail};
+use sameframe_protocol::{DOCTOR_FRAMES, ToGuest, ToHost, doctor_color};
 use smithay::backend::renderer::Color32F;
 use smithay::reexports::calloop::EventLoop;
 use smithay::reexports::calloop::channel::Event;
 use smithay::utils::{Rectangle, Size};
-use wslg_protocol::{DOCTOR_FRAMES, ToGuest, ToHost, doctor_color};
 
 use crate::buffers::Ring;
 use crate::claim;

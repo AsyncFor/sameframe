@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use anyhow::{Context, Result};
+use sameframe_protocol::{Rect, ToGuest, WindowId};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmExtendFrameIntoClientArea,
@@ -36,7 +37,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
-use wslg_protocol::{Rect, ToGuest, WindowId};
 
 use crate::cursor;
 use crate::input;
@@ -44,7 +44,7 @@ use crate::input;
 /// Wakes the message window to process queued intents and events.
 pub const WM_WAKE: u32 = WM_APP;
 
-const CLASS: PCWSTR = w!("wslg-window");
+const CLASS: PCWSTR = w!("sameframe-window");
 /// Resize borders of windows without a native frame, in logical pixels.
 const BORDER: i32 = 5;
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Builds wslgfd.ko against the running WSL kernel. Idempotent; builds under
-# ~/.cache/wslg-rs/kmod, never on the Windows drive.
+# Builds sameframefd.ko against the running WSL kernel. Idempotent; builds under
+# ~/.cache/sameframe/kmod, never on the Windows drive.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-work=${XDG_CACHE_HOME:-$HOME/.cache}/wslg-rs/kmod
+work=${XDG_CACHE_HOME:-$HOME/.cache}/sameframe/kmod
 release=$(uname -r)
 tag=linux-msft-wsl-${release%%-*}
 mkdir -p "$work"
@@ -55,7 +55,7 @@ if [[ ! -e $tree/.prepared-$release ]]; then
 fi
 
 rm -rf "$work/module"
-cp -r "$repo/kmod/wslgfd" "$work/module"
+cp -r "$repo/kmod/sameframefd" "$work/module"
 make -C "$tree" M="$work/module" "${mk[@]}" modules
-"$kgcc/bin/x86_64-linux-objcopy" --remove-section=.BTF --remove-section=.BTF.base "$work/module/wslgfd.ko"
-echo "built $work/module/wslgfd.ko"
+"$kgcc/bin/x86_64-linux-objcopy" --remove-section=.BTF --remove-section=.BTF.base "$work/module/sameframefd.ko"
+echo "built $work/module/sameframefd.ko"

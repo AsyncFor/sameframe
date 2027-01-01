@@ -4,10 +4,10 @@ use std::io::{Read, Write};
 use std::os::fd::AsFd;
 
 use anyhow::{Context, Result, anyhow, bail};
+use sameframe_protocol::{Decoder, Screen, ToGuest, ToHost, VERSION, encode};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Interest, LoopHandle, LoopSignal, Mode, PostAction};
 use vsock::{VMADDR_CID_ANY, VMADDR_CID_HOST, VsockListener, VsockStream};
-use wslg_protocol::{Decoder, Screen, ToGuest, ToHost, VERSION, encode};
 
 pub struct Link {
     stream: VsockStream,

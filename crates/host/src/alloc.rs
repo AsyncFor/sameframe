@@ -4,9 +4,9 @@
 use std::sync::mpsc::{Sender, channel};
 
 use anyhow::{Context, Result};
+use sameframe_protocol::{RING, WindowId};
 use windows::Win32::Graphics::Direct3D12::ID3D12Device;
 use windows::core::GUID;
-use wslg_protocol::{RING, WindowId};
 
 use crate::events::{Event, Events};
 use crate::share::Allocation;
