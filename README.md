@@ -140,5 +140,11 @@ sudo rm -rf /opt/sameframe /opt/sameframe-mesa /usr/local/lib/sameframefd \
 
 ## License
 
-`kmod/sameframefd` is GPL-2.0 (see its `LICENSE`), ported from
-[weaselway/dxgdrm](https://github.com/weaselway/dxgdrm).
+sameframe is licensed under [MIT + No Claude (MITNC-1.0)](LICENSE), a source-available
+license (not OSI open source) that grants Anthropic and its affiliates no rights. Two
+parts keep their upstream licenses:
+
+- `kmod/sameframefd` is GPL-2.0 (see its `LICENSE`), ported from
+  [weaselway/dxgdrm](https://github.com/weaselway/dxgdrm).
+- `mesa/` and `crates/compositor/protocols/`, which are built into Mesa, are under
+  Mesa's MIT license.
