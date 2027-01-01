@@ -1,0 +1,247 @@
+diff --git a/src/egl/drivers/dri2/egl_dri2.c b/src/egl/drivers/dri2/egl_dri2.c
+index 89c31fb..d724f15 100644
+--- a/src/egl/drivers/dri2/egl_dri2.c
++++ b/src/egl/drivers/dri2/egl_dri2.c
+@@ -1609,8 +1609,8 @@ dri2_flush_drawable_for_swapbuffers_flags(
+    struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
+    struct dri_drawable *dri_drawable = dri2_dpy->vtbl->get_dri_drawable(draw);
+ 
+-   /* flush not available for swrast */
+-   if (dri2_dpy->swrast_not_kms)
++   /* flush not available for swrast (but a swrast-hosted GPU still needs it) */
++   if (dri2_dpy->swrast_not_kms && !dri2_dpy->swrast_dmabuf)
+       return;
+ 
+    /* We know there's a current context because:
+@@ -1735,7 +1735,7 @@ dri2_wait_client(_EGLDisplay *disp, _EGLContext *ctx)
+    /* FIXME: If EGL allows frontbuffer rendering for window surfaces,
+     * we need to copy fake to real here.*/
+ 
+-   if (!dri2_dpy->swrast_not_kms)
++   if (!dri2_dpy->swrast_not_kms || dri2_dpy->swrast_dmabuf)
+       dri_flush_drawable(dri_drawable);
+ 
+    return EGL_TRUE;
+diff --git a/src/egl/drivers/dri2/egl_dri2.h b/src/egl/drivers/dri2/egl_dri2.h
+index aa5692a..9337df6 100644
+--- a/src/egl/drivers/dri2/egl_dri2.h
++++ b/src/egl/drivers/dri2/egl_dri2.h
+@@ -243,6 +243,11 @@ struct dri2_egl_display {
+    bool kopper;
+    bool swrast;
+    bool swrast_not_kms;
++   /* Screen is created as a swrast target (no DRM node to probe) but a real GPU
++    * is behind it and buffers reach the compositor as dma-bufs, not shm. Under
++    * WSL that is d3d12 via dxcore. Such a display needs the GPU-side handling
++    * that swrast_not_kms otherwise switches off. */
++   bool swrast_dmabuf;
+    int min_swap_interval;
+    int max_swap_interval;
+    int default_swap_interval;
+diff --git a/src/egl/drivers/dri2/platform_wayland.c b/src/egl/drivers/dri2/platform_wayland.c
+index 2aaeabe..ca840dc 100644
+--- a/src/egl/drivers/dri2/platform_wayland.c
++++ b/src/egl/drivers/dri2/platform_wayland.c
+@@ -837,7 +837,7 @@ dri2_wl_create_window_surface(_EGLDisplay *disp, _EGLConfig *conf,
+    dri2_surf->wl_win = window;
+    dri2_surf->wl_win->driver_private = dri2_surf;
+    dri2_surf->wl_win->destroy_window_callback = destroy_window_callback;
+-   if (!dri2_dpy->swrast_not_kms)
++   if (!dri2_dpy->swrast_not_kms || dri2_dpy->swrast_dmabuf)
+       dri2_surf->wl_win->resize_callback = resize_callback;
+ 
+    if (!dri2_create_drawable(dri2_dpy, config, dri2_surf, dri2_surf))
+@@ -1849,6 +1849,13 @@ dri2_wl_swap_buffers_with_damage(_EGLDisplay *disp, _EGLSurface *draw,
+     *     and glthread causes troubles (see #7624 and #8136)
+     */
+    dri2_flush_drawable_for_swapbuffers(disp, draw);
++
++   /* The buffer we are about to attach carries no implicit fence, so submitting
++    * the frame is not enough -- the compositor would sample it mid-draw. Block
++    * until the GPU is actually done with it. */
++   if (dri2_dpy->swrast_dmabuf)
++      dri_finish_drawable(dri2_surf->dri_drawable);
++
+    dri_invalidate_drawable(dri2_surf->dri_drawable);
+ 
+    if (dri2_surf->throttle_callback && throttle(dri2_dpy, dri2_surf) == -1)
+@@ -2639,6 +2646,13 @@ dri2_initialize_wayland_drm_extensions(struct dri2_egl_display *dri2_dpy)
+    /* We couldn't retrieve a render node from the dma-buf feedback (or the
+     * feedback was not advertised at all), so we must fallback to wl_drm. */
+    if (dri2_dpy->fd_render_gpu == -1) {
++      /* Unless there is no render node to be had at all: on WSL the GPU is
++       * reached through dxcore, so the compositor's main_device names nothing
++       * we can open. The dma-buf formats from the feedback are still good, and
++       * the driver is loaded as a swrast target instead. */
++      if (dri2_dpy->wl_dmabuf)
++         return true;
++
+       /* wl_drm not advertised by compositor, so can't continue */
+       if (dri2_dpy->wl_drm_name == 0)
+          return false;
+@@ -2697,6 +2711,16 @@ dri2_initialize_wayland_drm(_EGLDisplay *disp)
+    if (!dri2_initialize_wayland_drm_extensions(dri2_dpy))
+       goto cleanup;
+ 
++   /* No DRM node anywhere, but the compositor speaks dma-buf: the driver has
++    * to come up as a swrast target (that is how d3d12 is reached through
++    * dxcore) while buffers still travel as dma-bufs. Skip all the fd-based
++    * device and driver probing below, which has nothing to work with. */
++   if (dri2_dpy->fd_render_gpu == -1 && dri2_dpy->wl_dmabuf) {
++      dri2_dpy->driver_name = strdup("swrast");
++      dri2_dpy->swrast_dmabuf = true;
++      goto got_driver_name;
++   }
++
+    loader_get_user_preferred_fd(&dri2_dpy->fd_render_gpu,
+                                 &dri2_dpy->fd_display_gpu);
+ 
+@@ -2727,6 +2751,7 @@ dri2_initialize_wayland_drm(_EGLDisplay *disp)
+       goto cleanup;
+    }
+ 
++got_driver_name:
+    dri2_detect_swrast_kopper(disp);
+ 
+    dri2_dpy->loader_extensions = dri2_dpy->kopper ? kopper_loader_extensions
+@@ -2735,13 +2760,24 @@ dri2_initialize_wayland_drm(_EGLDisplay *disp)
+    if (!dri2_create_screen(disp))
+       goto cleanup;
+ 
+-   if (!dri2_setup_device(disp, false)) {
++   if (!dri2_setup_device(disp, dri2_dpy->swrast_dmabuf)) {
+       _eglError(EGL_NOT_INITIALIZED, "DRI2: failed to setup EGLDevice");
+       goto cleanup;
+    }
+ 
+    dri2_setup_screen(disp);
+ 
++   /* Without a DRM node this path is only viable if the driver really can hand
++    * out dma-bufs; the drawables are wired to the image loader and there is no
++    * shm fallback left within this display. Fail so that eglInitialize retries
++    * with software rendering, which is what a driver like that wants anyway. */
++   if (dri2_dpy->fd_render_gpu == -1 &&
++       (!dri2_dpy->has_dmabuf_import || !dri2_dpy->has_dmabuf_export)) {
++      _eglLog(_EGL_WARNING,
++              "wayland-egl: no render node and driver cannot export dma-bufs");
++      goto cleanup;
++   }
++
+    dri2_wl_setup_swap_interval(disp);
+ 
+ #ifdef HAVE_BIND_WL_DISPLAY
+diff --git a/src/gallium/frontends/dri/dri_drawable.c b/src/gallium/frontends/dri/dri_drawable.c
+index 2efcb63..6eb7b8a 100644
+--- a/src/gallium/frontends/dri/dri_drawable.c
++++ b/src/gallium/frontends/dri/dri_drawable.c
+@@ -187,7 +187,16 @@ dri_create_drawable(struct dri_screen *screen, const struct dri_config *config,
+       dri2_init_drawable(drawable, isPixmap, visual->alphaBits);
+       break;
+    case DRI_SCREEN_SWRAST:
+-      drisw_init_drawable(drawable, isPixmap, visual->alphaBits);
++      /* A swrast screen normally presents by handing pixels back to the loader
++       * through putImage. A loader that supplies an image loader as well is
++       * telling us it can take buffers from the driver directly: that happens
++       * when the GPU is not reachable through a DRM node (WSL/d3d12, which is
++       * loaded as a swrast target via dxcore) but the driver can still export
++       * them. Honour that and allocate from the driver instead of shm. */
++      if (!screen->swrast_loader && screen->image.loader)
++         dri2_init_drawable(drawable, isPixmap, visual->alphaBits);
++      else
++         drisw_init_drawable(drawable, isPixmap, visual->alphaBits);
+       break;
+    case DRI_SCREEN_KOPPER:
+       kopper_init_drawable(drawable, isPixmap, visual->alphaBits);
+@@ -578,6 +587,37 @@ dri_flush_drawable(struct dri_drawable *dPriv)
+       dri_flush(ctx, dPriv, __DRI2_FLUSH_DRAWABLE, -1);
+ }
+ 
++/**
++ * Wait until the GPU has finished everything submitted so far.
++ *
++ * A dma-buf normally carries its own fences, so handing one to a compositor
++ * right after submitting the frame is safe: the importer's own rendering waits
++ * on them. That is not true when the "dma-buf" is really a D3D12 shared handle
++ * (see d3d12_resource_get_handle) -- it has no fence attached, the compositor
++ * runs on a separate device and queue, and it will happily sample a frame that
++ * is still being drawn. Waiting here is what keeps that from tearing.
++ */
++void
++dri_finish_drawable(struct dri_drawable *dPriv)
++{
++   struct dri_context *ctx = dri_get_current();
++   struct pipe_screen *screen;
++   struct pipe_fence_handle *fence = NULL;
++
++   if (!ctx)
++      return;
++
++   screen = ctx->screen->base.screen;
++
++   /* The frame itself has already been submitted by dri_flush(); this picks up
++    * a fence for everything outstanding and blocks on it. */
++   st_context_flush(ctx->st, ST_FLUSH_END_OF_FRAME, &fence, NULL, NULL);
++   if (fence) {
++      screen->fence_finish(screen, NULL, fence, OS_TIMEOUT_INFINITE);
++      screen->fence_reference(screen, &fence, NULL);
++   }
++}
++
+ /**
+  * dri_throttle - A DRI2ThrottleExtension throttling function.
+  */
+diff --git a/src/gallium/frontends/dri/dri_drawable.h b/src/gallium/frontends/dri/dri_drawable.h
+index 4605c8a..9a36ce0 100644
+--- a/src/gallium/frontends/dri/dri_drawable.h
++++ b/src/gallium/frontends/dri/dri_drawable.h
+@@ -155,6 +155,9 @@ dri_flush(struct dri_context *ctx,
+ void
+ dri_flush_drawable(struct dri_drawable *dPriv);
+ 
++void
++dri_finish_drawable(struct dri_drawable *dPriv);
++
+ void
+ drisw_update_tex_buffer(struct dri_drawable *drawable,
+                         struct dri_context *ctx,
+diff --git a/src/gallium/frontends/dri/dri_util.h b/src/gallium/frontends/dri/dri_util.h
+index 9671367..282d2c9 100644
+--- a/src/gallium/frontends/dri/dri_util.h
++++ b/src/gallium/frontends/dri/dri_util.h
+@@ -188,6 +188,8 @@ dri_query_renderer_integer(struct dri_screen *_screen, int param,
+ PUBLIC void
+ dri_flush_drawable(struct dri_drawable *dPriv);
+ PUBLIC void
++dri_finish_drawable(struct dri_drawable *dPriv);
++PUBLIC void
+ dri_flush(struct dri_context *cPriv,
+           struct dri_drawable *dPriv,
+           unsigned flags,
+diff --git a/src/gallium/frontends/dri/drisw.c b/src/gallium/frontends/dri/drisw.c
+index 394b698..380fe32 100644
+--- a/src/gallium/frontends/dri/drisw.c
++++ b/src/gallium/frontends/dri/drisw.c
+@@ -608,7 +608,10 @@ drisw_init_screen(struct dri_screen *screen, bool driver_name_is_inferred)
+ 
+    screen->swrast_no_present = debug_get_option_swrast_no_present();
+ 
+-   if (loader->base.version >= 4) {
++   /* The loader may omit the swrast extension entirely when it drives an
++    * image-loader drawable instead (see dri_create_drawable). Nothing will
++    * present through drisw_lf in that case, so the funcs are never called. */
++   if (loader && loader->base.version >= 4) {
+       if (loader->putImageShm)
+          lf = &drisw_shm_lf;
+    }
+diff --git a/src/gallium/targets/dri/dri.sym.in b/src/gallium/targets/dri/dri.sym.in
+index d987668..bc172f9 100644
+--- a/src/gallium/targets/dri/dri.sym.in
++++ b/src/gallium/targets/dri/dri.sym.in
+@@ -27,6 +27,7 @@
+ 		dri_query_renderer_string;
+ 		dri_query_renderer_integer;
+ 		dri_flush_drawable;
++		dri_finish_drawable;
+ 		dri_flush;
+ 		dri_invalidate_drawable;
+ 		dri2GalliumConfigQuery*;

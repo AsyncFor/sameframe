@@ -1,0 +1,21 @@
+#!/bin/sh
+# Runs a Wayland application in native Windows windows. Its GPU buffers reach the
+# compositor without a copy through the patched Mesa; --system-mesa uses the
+# distribution's Mesa instead.
+mesa=patched
+if [ "$1" = --system-mesa ]; then
+	mesa=system
+	shift
+fi
+if [ $# -eq 0 ]; then
+	echo "usage: wslg-run [--system-mesa] COMMAND [ARGS...]" >&2
+	exit 2
+fi
+if [ "$mesa" = patched ]; then
+	. /opt/wslg-rs/bin/mesa-env
+fi
+exec env -u DISPLAY \
+	WAYLAND_DISPLAY="/run/user/$(id -u)/wslg-0" \
+	GDK_BACKEND=wayland \
+	QT_QPA_PLATFORM=wayland \
+	"$@"

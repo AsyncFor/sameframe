@@ -1,0 +1,6 @@
+# Selects the patched Mesa of /opt/wslg-mesa; sourced by the launchers.
+export LD_LIBRARY_PATH=/opt/wslg-mesa/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+export __EGL_VENDOR_LIBRARY_FILENAMES=/opt/wslg-mesa/share/glvnd/egl_vendor.d/50_mesa.json
+export LIBGL_DRIVERS_PATH=/opt/wslg-mesa/lib/dri
+export GBM_BACKENDS_PATH=/opt/wslg-mesa/lib/gbm
+export GALLIUM_DRIVER=d3d12

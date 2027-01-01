@@ -1,0 +1,6 @@
+#!/bin/sh
+# Starts the compositor with the patched Mesa from /opt/wslg-mesa.
+. /opt/wslg-rs/bin/mesa-env
+XDG_RUNTIME_DIR=/run/user/$(id -u)
+export XDG_RUNTIME_DIR
+exec /opt/wslg-rs/bin/wslg-compositor "$@"

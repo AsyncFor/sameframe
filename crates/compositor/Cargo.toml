@@ -1,0 +1,17 @@
+[package]
+name = "wslg-compositor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wslg-protocol = { path = "../protocol" }
+
+[target.'cfg(target_os="linux")'.dependencies]
+anyhow = "1.0.106"
+libc = "0.2"
+smithay = { version = "=0.7.1", default-features = false, features = ["wayland_frontend", "desktop", "renderer_gl"] }
+tracing = "0.1.45"
+tracing-subscriber = "0.3.24"
+vsock = "0.5"

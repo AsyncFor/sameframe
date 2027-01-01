@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Builds wslgfd.ko against the running WSL kernel. Idempotent; builds under
+# ~/.cache/wslg-rs/kmod, never on the Windows drive.
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+work=${XDG_CACHE_HOME:-$HOME/.cache}/wslg-rs/kmod
+release=$(uname -r)
+tag=linux-msft-wsl-${release%%-*}
+mkdir -p "$work"
+cd "$work"
+
+packages=(build-essential flex bison bc libssl-dev libelf-dev dwarves cpio kmod zstd xz-utils curl)
+missing=()
+for package in "${packages[@]}"; do
+	dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q 'ok installed' || missing+=("$package")
+done
+if ((${#missing[@]})); then
+	sudo apt-get update
+	sudo apt-get install -y "${missing[@]}"
+fi
+
+# The distribution's gcc yields symbol CRCs the WSL kernel rejects.
+kgcc=$work/gcc-13.2.0
+if [[ ! -e $kgcc/.complete ]]; then
+	rm -rf "$kgcc"
+	mkdir -p "$kgcc"
+	curl -fL https://mirrors.edge.kernel.org/pub/tools/crosstool/files/bin/x86_64/13.2.0/x86_64-gcc-13.2.0-nolibc-x86_64-linux.tar.xz |
+		tar -xJ --strip-components=2 -C "$kgcc"
+	ln -sf x86_64-linux-gcc "$kgcc/bin/gcc"
+	touch "$kgcc/.complete"
+fi
+
+tree=$work/$tag
+if [[ ! -e $tree/.extracted ]]; then
+	rm -rf "$tree"
+	mkdir -p "$tree"
+	curl -fL "https://github.com/microsoft/WSL2-Linux-Kernel/archive/refs/tags/$tag.tar.gz" |
+		tar -xz --strip-components=1 -C "$tree"
+	touch "$tree/.extracted"
+fi
+
+mk=(ARCH=x86_64 "CROSS_COMPILE=$kgcc/bin/x86_64-linux-" "CC=$kgcc/bin/gcc" LOCALVERSION=)
+if [[ ! -e $tree/.prepared-$release ]]; then
+	zcat /proc/config.gz >"$tree/.config"
+	make -C "$tree" "${mk[@]}" olddefconfig
+	make -C "$tree" "${mk[@]}" -j"$(nproc)" vmlinux modules_prepare
+	cp "$tree/vmlinux.symvers" "$tree/Module.symvers"
+	built=$(cat "$tree/include/config/kernel.release")
+	if [[ $built != "$release" ]]; then
+		echo "built kernel release $built does not match the running $release" >&2
+		exit 1
+	fi
+	touch "$tree/.prepared-$release"
+fi
+
+rm -rf "$work/module"
+cp -r "$repo/kmod/wslgfd" "$work/module"
+make -C "$tree" M="$work/module" "${mk[@]}" modules
+"$kgcc/bin/x86_64-linux-objcopy" --remove-section=.BTF --remove-section=.BTF.base "$work/module/wslgfd.ko"
+echo "built $work/module/wslgfd.ko"

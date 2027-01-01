@@ -1,0 +1,47 @@
+diff --git a/src/gallium/drivers/d3d12/d3d12_resource.cpp b/src/gallium/drivers/d3d12/d3d12_resource.cpp
+index 9b0a4e9..d0488b8 100644
+--- a/src/gallium/drivers/d3d12/d3d12_resource.cpp
++++ b/src/gallium/drivers/d3d12/d3d12_resource.cpp
+@@ -254,6 +254,12 @@ init_texture(struct d3d12_screen *screen,
+    if (templ->bind & PIPE_BIND_RENDER_TARGET)
+       desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+ 
++   /* Another process reads and writes shared textures on its own queue, with no
++    * resource state transitions between the two.
++    */
++   if ((templ->bind & PIPE_BIND_SHARED) && templ->target != PIPE_BUFFER)
++      desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
++
+    if (templ->bind & PIPE_BIND_DEPTH_STENCIL) {
+       desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+ 
+diff --git a/src/gallium/drivers/d3d12/d3d12_screen.cpp b/src/gallium/drivers/d3d12/d3d12_screen.cpp
+index eddf6c1..43cc057 100644
+--- a/src/gallium/drivers/d3d12/d3d12_screen.cpp
++++ b/src/gallium/drivers/d3d12/d3d12_screen.cpp
+@@ -50,6 +50,10 @@
+ 
+ #include "frontend/sw_winsys.h"
+ 
++#ifndef _WIN32
++#include "drm-uapi/drm.h"
++#endif
++
+ #include "git_sha1.h"
+ 
+ #ifndef _GAMING_XBOX
+@@ -232,6 +236,14 @@ d3d12_init_screen_caps(struct d3d12_screen *screen)
+ 
+    u_init_pipe_screen_caps(&screen->base, caps->accelerated);
+ 
++#ifndef _WIN32
++   /* WSL reaches the GPU through /dev/dxg, not a DRM node, so
++    * u_init_pipe_screen_caps() cannot learn DRM_CAP_PRIME. An "fd" here is a
++    * D3D12 shared handle, which OpenSharedHandle imports.
++    */
++   caps->dmabuf = DRM_PRIME_CAP_IMPORT | DRM_PRIME_CAP_EXPORT;
++#endif
++
+    caps->prefer_real_buffer_in_constbuf0 = true;
+    caps->npot_textures = true;
+ 

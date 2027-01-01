@@ -1,0 +1,11 @@
+[Unit]
+Description=Load wslgfd (D3D resources from the Windows host)
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# dxgkrnl brings its channel up when it probes the first adapter.
+ExecStart=/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do [ -d /sys/module/wslgfd ] && exit 0; /sbin/insmod /usr/local/lib/wslgfd/%v/wslgfd.ko && exit 0; sleep 1; done; exit 1'
+
+[Install]
+WantedBy=multi-user.target
