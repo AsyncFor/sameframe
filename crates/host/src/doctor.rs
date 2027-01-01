@@ -1,4 +1,4 @@
-//! `sameframe-host doctor`: checks every assumption the design rests on, so a Windows or WSL
+//! `sameframe doctor`: checks every assumption the design rests on, so a Windows or WSL
 //! update that breaks one is reported by name.
 
 use std::process::ExitCode;
@@ -126,7 +126,7 @@ impl TestWindow {
             let hwnd = CreateWindowExW(
                 WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST,
                 class,
-                w!("sameframe-host doctor"),
+                w!("sameframe doctor"),
                 WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,

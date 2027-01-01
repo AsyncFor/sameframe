@@ -93,7 +93,7 @@ fn xkb_layout(klid: &[u16; 9]) -> (String, String) {
         "00000411" => ("jp", ""),
         "00000412" => ("kr", ""),
         _ => {
-            eprintln!("sameframe-host: unknown keyboard layout {klid}, using us; see --xkb-layout");
+            eprintln!("sameframe: unknown keyboard layout {klid}, using us; see --xkb-layout");
             ("us", "")
         }
     };

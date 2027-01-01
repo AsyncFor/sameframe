@@ -1,4 +1,4 @@
-//! `sameframe-host run`: the UI thread owning every window.
+//! The host: the UI thread owning every window.
 
 mod manage;
 
@@ -22,9 +22,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetMessageW,
     GetWindowLongPtrW, HWND_MESSAGE, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, SW_SHOW,
     SW_SHOWNOACTIVATE, SetForegroundWindow, SetWindowLongPtrW, SetWindowTextW, ShowWindow,
-    TranslateMessage, WINDOWPLACEMENT, WM_APP, WNDCLASSEXW,
+    TranslateMessage, WINDOWPLACEMENT, WM_APP, WM_CLOSE, WNDCLASSEXW,
 };
-use windows::core::{HSTRING, w};
+use windows::core::HSTRING;
 
 use crate::Options;
 use crate::alloc::{Allocated, Allocator, Request};
@@ -33,6 +33,7 @@ use crate::d3d::Gpu;
 use crate::events::{Event, Events};
 use crate::guest::{self, Guest, Session};
 use crate::input;
+use crate::instance::{self, Instance};
 use crate::present::{self, Composition, LostWatch};
 use crate::screen;
 use crate::surface::Surface;
@@ -125,7 +126,7 @@ struct Ui {
     error: Option<anyhow::Error>,
 }
 
-pub fn run(options: &Options) -> Result<()> {
+pub fn run(options: &Options, instance: &Instance) -> Result<()> {
     // SAFETY: once, on the UI thread; the shell property store needs COM.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.ok()?;
     window::register_class()?;
@@ -166,7 +167,7 @@ pub fn run(options: &Options) -> Result<()> {
         // SAFETY: posting to a window; it may already be gone at exit.
         let _ = unsafe { PostMessageW(Some(HWND(address as _)), WM_TICK, WPARAM(0), LPARAM(0)) };
     })?;
-    println!("sameframe-host: connected to the compositor on {renderer}");
+    println!("sameframe: connected to the compositor on {renderer}");
 
     let ui = Box::into_raw(Box::new(RefCell::new(Ui {
         guest,
@@ -187,6 +188,7 @@ pub fn run(options: &Options) -> Result<()> {
         // Events may have arrived before the pointer was set.
         PostMessageW(Some(target), WM_WAKE, WPARAM(0), LPARAM(0))?;
     }
+    instance.set_ready()?;
 
     let mut message = MSG::default();
     // SAFETY: the standard message loop of this thread.
@@ -229,23 +231,28 @@ fn message_window() -> Result<HWND> {
             }
             return LRESULT(0);
         }
+        // `sameframe stop`.
+        if message == WM_CLOSE {
+            // SAFETY: ends this thread's message loop.
+            unsafe { PostQuitMessage(0) };
+            return LRESULT(0);
+        }
         // SAFETY: forwarding the message unchanged.
         unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
     }
     // SAFETY: a class with a static name and procedure, and one window of it.
     unsafe {
         let instance = GetModuleHandleW(None)?.into();
-        let class = w!("sameframe-host");
         RegisterClassExW(&WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(procedure),
             hInstance: instance,
-            lpszClassName: class,
+            lpszClassName: instance::CONTROL_CLASS,
             ..Default::default()
         });
         CreateWindowExW(
             Default::default(),
-            class,
+            instance::CONTROL_CLASS,
             None,
             Default::default(),
             0,
@@ -318,7 +325,7 @@ impl Ui {
             Event::Allocated(allocated) => self.allocated(allocated),
             Event::Lost(id) => self.rebuild(id)?,
             Event::Disconnected(error) => {
-                println!("sameframe-host: the compositor closed the connection");
+                println!("sameframe: the compositor closed the connection");
                 self.quit(error);
             }
         }
@@ -347,7 +354,7 @@ impl Ui {
                     && !app_id.is_empty()
                     && let Err(error) = set_app_id(w.hwnd, &app_id)
                 {
-                    eprintln!("sameframe-host: cannot set the taskbar identity: {error:#}");
+                    eprintln!("sameframe: cannot set the taskbar identity: {error:#}");
                 }
             }
             ToHost::AllocBuffers {
@@ -404,7 +411,7 @@ impl Ui {
             ToHost::Minimize { window } => self.minimize(window),
             ToHost::Cursor(cursor) => {
                 if let Err(error) = cursor::set(&cursor) {
-                    eprintln!("sameframe-host: {error:#}");
+                    eprintln!("sameframe: {error:#}");
                 }
             }
         }
@@ -432,7 +439,7 @@ impl Ui {
                 tokens,
             }),
             Err(error) => {
-                eprintln!("sameframe-host: cannot share textures for window {window}: {error:#}");
+                eprintln!("sameframe: cannot share textures for window {window}: {error:#}");
                 self.guest.send(ToGuest::AllocFailed { window, generation });
             }
         }
@@ -471,7 +478,7 @@ impl Ui {
                 // SAFETY: a query of the device.
                 unsafe { self.gpu.d3d11.GetDeviceRemovedReason() }
                     .map_err(|reason| anyhow!("the graphics device was removed: {reason}"))?;
-                eprintln!("sameframe-host: present failed, retrying: {error}");
+                eprintln!("sameframe: present failed, retrying: {error}");
                 w.retry = Some(frame);
             }
         }

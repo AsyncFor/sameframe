@@ -158,7 +158,7 @@ impl Guest {
                     out.clear();
                     // A failed write shows up at the reader as a closed connection.
                     if let Err(error) = encode(&message, &mut out) {
-                        eprintln!("sameframe-host: cannot encode {message:?}: {error}");
+                        eprintln!("sameframe: cannot encode {message:?}: {error}");
                     } else if (&*socket).write_all(&out).is_err() {
                         break;
                     }

@@ -1,4 +1,4 @@
-//! The guest half of `sameframe-host doctor --stage pixels|loop`: renders into host
+//! The guest half of `sameframe doctor --stage pixels|loop`: renders into host
 //! textures without any Wayland client.
 
 use anyhow::{Context, Result, bail};
