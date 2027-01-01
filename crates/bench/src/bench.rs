@@ -1,8 +1,10 @@
 //! The window, the pacing loop and the numbers.
 
+use std::io::ErrorKind;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use wayland_client::backend::WaylandError;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_callback, wl_compositor, wl_registry, wl_surface};
 use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop};
@@ -20,21 +22,55 @@ const MEASURE: Duration = Duration::from_millis(600);
 const STOP: Duration = Duration::from_millis(1000);
 /// The process ends here, whatever happens.
 const LIMIT: Duration = Duration::from_millis(1300);
+/// CPU time of one uncapped frame, as a game's logic would take.
+const CPU_LOAD: Duration = Duration::from_millis(2);
+
+#[derive(Default, Clone, Copy)]
+pub struct Mode {
+    /// Draw without waiting for frame callbacks, with a CPU and GPU load.
+    pub uncapped: bool,
+    pub fullscreen: bool,
+}
 
 #[derive(Default)]
 struct State {
     configured: bool,
+    /// The window size the compositor asked for.
+    size: (i32, i32),
     frame_due: bool,
     measuring: bool,
     last_frame: Option<Instant>,
-    /// Milliseconds between frame callbacks.
+    /// Milliseconds between frames.
     intervals: Vec<f64>,
     /// Milliseconds from commit to the Windows compositor.
     latencies: Vec<f64>,
+    /// Frames among `latencies` that reached the screen without composition.
+    zero_copy: usize,
     refresh: Option<Duration>,
     /// Feedbacks not answered yet.
     outstanding: u32,
     discarded: u32,
+}
+
+impl State {
+    /// One frame ended: a frame callback arrived, or an uncapped swap returned.
+    fn frame_ended(&mut self) {
+        let now = Instant::now();
+        if let Some(last) = self.last_frame.replace(now)
+            && self.measuring
+        {
+            self.intervals.push((now - last).as_secs_f64() * 1000.0);
+        }
+    }
+
+    /// Forgets what was measured; the warm-up starts over.
+    fn restart(&mut self) {
+        self.measuring = false;
+        self.intervals.clear();
+        self.latencies.clear();
+        self.zero_copy = 0;
+        self.discarded = 0;
+    }
 }
 
 /// One committed frame awaiting its feedback.
@@ -43,7 +79,7 @@ struct Sample {
     committed: Duration,
 }
 
-pub fn run() -> Result<()> {
+pub fn run(mode: Mode) -> Result<()> {
     let start = Instant::now();
     std::thread::spawn(|| {
         std::thread::sleep(LIMIT);
@@ -66,22 +102,51 @@ pub fn run() -> Result<()> {
         .get_toplevel(&qh, ());
     toplevel.set_title("sameframe bench".into());
     toplevel.set_app_id("sameframe-bench".into());
+    if mode.fullscreen {
+        toplevel.set_fullscreen(None);
+    }
     surface.commit();
 
-    let mut state = State::default();
+    let mut size = (WIDTH, HEIGHT);
+    let mut state = State {
+        size,
+        ..State::default()
+    };
     while !state.configured {
         queue.blocking_dispatch(&mut state)?;
     }
-    let gpu = Gpu::new(&connection, &surface, WIDTH, HEIGHT)?;
+    let gpu = Gpu::new(&connection, &surface, WIDTH, HEIGHT, mode.uncapped)?;
 
     let mut frame = 0;
     let mut measured_from = None;
     state.frame_due = true;
     loop {
-        while !state.frame_due {
-            queue.blocking_dispatch(&mut state)?;
+        if mode.uncapped {
+            // Take what has arrived, without waiting for anything.
+            connection.flush()?;
+            if let Some(guard) = queue.prepare_read() {
+                match guard.read() {
+                    Err(WaylandError::Io(error)) if error.kind() == ErrorKind::WouldBlock => {}
+                    result => {
+                        result?;
+                    }
+                }
+            }
+            queue.dispatch_pending(&mut state)?;
+        } else {
+            while !state.frame_due {
+                queue.blocking_dispatch(&mut state)?;
+            }
+            state.frame_due = false;
         }
-        state.frame_due = false;
+        // The fullscreen size comes after the first frame is on the screen.
+        if state.size != size {
+            size = state.size;
+            gpu.resize(size.0, size.1);
+            state.restart();
+            frame = 0;
+            measured_from = None;
+        }
         if frame == WARMUP {
             state.measuring = true;
             measured_from = Some(Instant::now());
@@ -90,7 +155,14 @@ pub fn run() -> Result<()> {
         if done || start.elapsed() >= STOP {
             break;
         }
-        surface.frame(&qh, ());
+        if mode.uncapped {
+            let busy = Instant::now();
+            while busy.elapsed() < CPU_LOAD {
+                std::hint::spin_loop();
+            }
+        } else {
+            surface.frame(&qh, ());
+        }
         let sample = Sample {
             measured: state.measuring,
             committed: monotonic(),
@@ -98,6 +170,9 @@ pub fn run() -> Result<()> {
         presentation.feedback(&surface, &qh, sample);
         state.outstanding += 1;
         gpu.draw(frame)?;
+        if mode.uncapped {
+            state.frame_ended();
+        }
         frame += 1;
     }
     let measured = measured_from
@@ -107,11 +182,11 @@ pub fn run() -> Result<()> {
     while state.outstanding > 0 && drain.elapsed() < Duration::from_millis(100) {
         queue.roundtrip(&mut state)?;
     }
-    report(&mut state, measured, &gpu.renderer);
+    report(&mut state, measured, &gpu);
     Ok(())
 }
 
-fn report(state: &mut State, measured: Duration, renderer: &str) {
+fn report(state: &mut State, measured: Duration, gpu: &Gpu) {
     let frames = state.intervals.len();
     let period = state.refresh.map_or(0.0, |d| d.as_secs_f64() * 1000.0);
     let hz = if period > 0.0 { 1000.0 / period } else { 0.0 };
@@ -120,7 +195,14 @@ fn report(state: &mut State, measured: Duration, renderer: &str) {
         .iter()
         .filter(|&&interval| period > 0.0 && interval > period * 1.5)
         .count();
-    println!("sameframe bench: {WIDTH}x{HEIGHT}, {renderer}, display {hz:.1} Hz");
+    let (width, height) = state.size;
+    let load = gpu
+        .load_steps
+        .map_or_else(String::new, |steps| format!(", uncapped ({steps} steps)"));
+    println!(
+        "sameframe bench: {width}x{height}, {}, display {hz:.1} Hz{load}",
+        gpu.renderer
+    );
     println!("                avg    p50    p99    max");
     let fps = frames as f64 / measured.as_secs_f64();
     row(
@@ -135,6 +217,11 @@ fn report(state: &mut State, measured: Duration, renderer: &str) {
             "commit to Windows compositor, {} discarded",
             state.discarded
         ),
+    );
+    let direct = state.zero_copy * 100 / state.latencies.len().max(1);
+    println!(
+        "{:<11}  {direct}% of frames went straight to the screen",
+        "screen"
     );
 }
 
@@ -187,12 +274,7 @@ impl Dispatch<wl_callback::WlCallback, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let now = Instant::now();
-        if let Some(last) = state.last_frame.replace(now)
-            && state.measuring
-        {
-            state.intervals.push((now - last).as_secs_f64() * 1000.0);
-        }
+        state.frame_ended();
         state.frame_due = true;
     }
 }
@@ -212,6 +294,7 @@ impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, Sample> for Stat
                 tv_sec_lo,
                 tv_nsec,
                 refresh,
+                flags,
                 ..
             } => {
                 state.outstanding -= 1;
@@ -223,6 +306,9 @@ impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, Sample> for Stat
                     let presented = Duration::new(seconds, tv_nsec);
                     let latency = presented.saturating_sub(sample.committed);
                     state.latencies.push(latency.as_secs_f64() * 1000.0);
+                    state.zero_copy += usize::from(flags.into_result().is_ok_and(|flags| {
+                        flags.contains(wp_presentation_feedback::Kind::ZeroCopy)
+                    }));
                 }
             }
             wp_presentation_feedback::Event::Discarded => {
@@ -267,5 +353,22 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for State {
 
 delegate_noop!(State: ignore wl_compositor::WlCompositor);
 delegate_noop!(State: ignore wl_surface::WlSurface);
-delegate_noop!(State: ignore xdg_toplevel::XdgToplevel);
+
+impl Dispatch<xdg_toplevel::XdgToplevel, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &xdg_toplevel::XdgToplevel,
+        event: xdg_toplevel::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_toplevel::Event::Configure { width, height, .. } = event
+            && width > 0
+            && height > 0
+        {
+            state.size = (width, height);
+        }
+    }
+}
 delegate_noop!(State: ignore wp_presentation::WpPresentation);

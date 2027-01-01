@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow};
-use sameframe_protocol::{Rect, Screen, ToHost, WindowId};
+use sameframe_protocol::{Constraint, Rect, Screen, ToHost, WindowId};
 use smithay::backend::allocator::{Format, Fourcc, Modifier};
 use smithay::desktop::PopupManager;
 use smithay::input::keyboard::XkbConfig;
@@ -13,18 +13,20 @@ use smithay::input::{Seat, SeatState};
 use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel};
 use smithay::reexports::calloop::channel::Event;
 use smithay::reexports::calloop::generic::Generic;
-use smithay::reexports::calloop::{EventLoop, Interest, LoopSignal, Mode, PostAction};
+use smithay::reexports::calloop::{EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::WmCapabilities;
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
-use smithay::utils::Transform;
+use smithay::utils::{Logical, Point, Transform};
 use smithay::wayland::compositor::{CompositorClientState, CompositorState};
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::DmabufState;
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
 use smithay::wayland::output::OutputManagerState;
+use smithay::wayland::pointer_constraints::PointerConstraintsState;
 use smithay::wayland::presentation::PresentationState;
+use smithay::wayland::relative_pointer::RelativePointerManagerState;
 use smithay::wayland::selection::data_device::DataDeviceState;
 use smithay::wayland::shell::xdg::XdgShellState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
@@ -37,11 +39,13 @@ use crate::fence::Waiter;
 use crate::gfx::Gfx;
 use crate::net::{self, Client, Hello, Link};
 use crate::render::Frame;
+use crate::sync;
 use crate::window::HostWindow;
 
 pub struct State {
     pub display: DisplayHandle,
     pub signal: LoopSignal,
+    pub handle: LoopHandle<'static, State>,
     pub link: Link,
     pub gfx: Gfx,
     pub claim: claim::Device,
@@ -62,6 +66,12 @@ pub struct State {
     pub vsync_requested: bool,
     /// The surface the client uses as its cursor.
     pub cursor_surface: Option<WlSurface>,
+    /// The surface under the pointer and its origin, for relative motion.
+    pub pointer_under: Option<(WlSurface, Point<f64, Logical>)>,
+    /// Where a locked client draws its cursor, in the window's client pixels.
+    pub hint: Option<(i32, i32)>,
+    /// The constraint the host was last told about.
+    pub constraint: Option<(WindowId, Constraint)>,
     pub start: Instant,
     pub error: Option<anyhow::Error>,
 }
@@ -170,6 +180,7 @@ pub fn run(
     let dh = display.handle();
 
     let compositor = CompositorState::new::<State>(&dh);
+    sync::create_global(&dh);
     PresentationState::new::<State>(&dh, libc::CLOCK_MONOTONIC as u32);
     let shm = ShmState::new::<State>(&dh, vec![]);
     let mut dmabuf = DmabufState::new();
@@ -194,6 +205,8 @@ pub fn run(
     ViewporterState::new::<State>(&dh);
     FractionalScaleManagerState::new::<State>(&dh);
     CursorShapeManagerState::new::<State>(&dh);
+    RelativePointerManagerState::new::<State>(&dh);
+    PointerConstraintsState::new::<State>(&dh);
     let data_device = DataDeviceState::new::<State>(&dh);
     let mut seat_state = SeatState::new();
     let mut seat = seat_state.new_wl_seat(&dh, "sameframe");
@@ -247,6 +260,7 @@ pub fn run(
 
     let mut state = State {
         display: dh,
+        handle,
         signal,
         link,
         gfx,
@@ -266,10 +280,14 @@ pub fn run(
         next_window: 1,
         vsync_requested: false,
         cursor_surface: None,
+        pointer_under: None,
+        hint: None,
+        constraint: None,
         start: Instant::now(),
         error: None,
     };
     event_loop.run(None, &mut state, |state| {
+        state.sync_constraint();
         state.render();
         state.popups.cleanup();
         if let Err(error) = state.display.flush_clients() {

@@ -43,7 +43,8 @@ CARGO_TARGET_DIR=$HOME/.cache/sameframe/target \
 
 1. `sameframe doctor --stage claim`: the kernel module (needs `sameframe stop` first).
 2. `sameframe doctor`: presentation, pixel contents, 300 frames with a reallocation.
-3. `sameframe bench`: end to end, under 2 s. Compare before and after for performance work.
+3. `sameframe bench`, `bench --uncapped` and `bench --fullscreen`: end to end, under 2 s
+   each. Compare before and after for performance work.
 4. A real app: `sameframe weston-simple-egl`; the log says `client buffer: dmabuf`.
 
 Log: `%LOCALAPPDATA%\sameframe\sameframe.log`.
@@ -69,12 +70,15 @@ Host:
   `PostThreadMessageW`: modal move and resize loops drop thread messages.
 - The D3D11 device is single threaded: touch it on the UI thread only. Texture creation
   and `D3DKMTDuplicateHandle` (blocks up to 5 s) run on the allocation worker.
+- Clip the cursor only while the window is in front; `WM_KILLFOCUS` releases it without
+  waiting for the guest.
 
 Compositor:
 
 - Never wait for the GPU on the event loop; the fence thread does.
 - A host buffer is busy from rendering until `Released`. Client buffers sampled by a
   frame are held until the GPU is done.
+- `protocols/sameframe-sync-v1.xml` is compiled into Mesa too (patch 0003).
 
 Kernel module:
 

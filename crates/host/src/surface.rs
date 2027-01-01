@@ -96,6 +96,7 @@ impl Surface {
         index: u8,
         width: u32,
         height: u32,
+        opaque: bool,
     ) -> windows::core::Result<bool> {
         let Some(position) = self.generations.iter().position(|g| g.number == generation) else {
             return Ok(false);
@@ -104,7 +105,8 @@ impl Surface {
         let Some(slot) = self.generations[position].slots.get_mut(index) else {
             return Ok(false);
         };
-        self.presenter.present(&slot.presentation, width, height)?;
+        self.presenter
+            .present(&slot.presentation, width, height, opaque)?;
         slot.busy = true;
         self.shown = Some((generation, index));
         self.generations.drain(..position);

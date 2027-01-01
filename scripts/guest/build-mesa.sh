@@ -34,6 +34,8 @@ git clean -qfd -e build
 for patch in "$repo"/mesa/*.patch; do
 	git apply "$patch"
 done
+# The protocol shared with the compositor; 0003 generates code from it.
+cp "$repo/crates/compositor/protocols/sameframe-sync-v1.xml" src/loader/
 options=(--prefix=/opt/sameframe-mesa --libdir=lib --buildtype=release
 	-Dplatforms=wayland,x11 -Dgallium-drivers=d3d12,softpipe -Dvulkan-drivers=
 	-Dglx=disabled -Degl=enabled -Dglvnd=enabled -Dgbm=enabled -Dgles1=disabled

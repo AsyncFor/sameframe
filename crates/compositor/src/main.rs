@@ -28,6 +28,8 @@ mod start;
 #[cfg(target_os = "linux")]
 mod state;
 #[cfg(target_os = "linux")]
+mod sync;
+#[cfg(target_os = "linux")]
 mod window;
 
 #[cfg(target_os = "linux")]

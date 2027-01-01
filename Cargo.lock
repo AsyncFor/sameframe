@@ -562,6 +562,9 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "vsock",
+ "wayland-backend",
+ "wayland-scanner",
+ "wayland-server",
 ]
 
 [[package]]

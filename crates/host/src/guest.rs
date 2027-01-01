@@ -154,12 +154,17 @@ impl Guest {
             .name("writer".into())
             .spawn(move || {
                 let mut out = Vec::new();
-                for message in queue {
+                while let Ok(first) = queue.recv() {
                     out.clear();
+                    // One write for everything waiting: a fast mouse sends
+                    // thousands of messages a second.
+                    for message in std::iter::once(first).chain(queue.try_iter()) {
+                        if let Err(error) = encode(&message, &mut out) {
+                            eprintln!("sameframe: cannot encode {message:?}: {error}");
+                        }
+                    }
                     // A failed write shows up at the reader as a closed connection.
-                    if let Err(error) = encode(&message, &mut out) {
-                        eprintln!("sameframe: cannot encode {message:?}: {error}");
-                    } else if (&*socket).write_all(&out).is_err() {
+                    if (&*socket).write_all(&out).is_err() {
                         break;
                     }
                 }

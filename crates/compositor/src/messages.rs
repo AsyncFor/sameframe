@@ -70,7 +70,8 @@ impl State {
                 window,
                 generation,
                 index,
-            } => self.presented(window, generation, index),
+                direct,
+            } => self.presented(window, generation, index, direct),
             ToGuest::VSync => self.vsync(),
             ToGuest::Configure {
                 window,
@@ -120,6 +121,7 @@ impl State {
                 self.keyboard_layout(&layout, &variant);
             }
             ToGuest::DismissPopups => self.dismiss_popups(),
+            ToGuest::RelativeMotion { dx, dy } => self.relative_motion(dx, dy),
         }
         Ok(())
     }
@@ -173,7 +175,7 @@ impl State {
     }
 
     /// Tells the client that its frame reached the Windows compositor.
-    fn presented(&mut self, id: WindowId, generation: u32, index: u8) {
+    fn presented(&mut self, id: WindowId, generation: u32, index: u8, direct: bool) {
         let Some(ring) = self.windows.get_mut(&id).and_then(|w| w.ring.as_mut()) else {
             return;
         };
@@ -188,11 +190,16 @@ impl State {
             .output
             .current_mode()
             .map_or(60_000, |mode| mode.refresh);
+        let kind = if direct {
+            wp_presentation_feedback::Kind::ZeroCopy
+        } else {
+            wp_presentation_feedback::Kind::empty()
+        };
         feedback.presented(
             Clock::<Monotonic>::new().now(),
             Refresh::fixed(Duration::from_secs_f64(1000.0 / f64::from(refresh_mhz))),
             0,
-            wp_presentation_feedback::Kind::empty(),
+            kind,
         );
     }
 
@@ -206,6 +213,7 @@ impl State {
             window.apply_scale(&self.output);
         }
         window.resizing = configure.resizing;
+        window.fullscreen_size = configure.size.filter(|_| configure.fullscreen);
         window.bounds = configure.bounds;
         window.dirty = true;
         let Role::Toplevel(toplevel) = &window.role else {

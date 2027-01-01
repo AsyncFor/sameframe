@@ -48,10 +48,11 @@ pub fn launch(options: &Options, system_mesa: bool, command: &[String]) -> Resul
 }
 
 /// Runs the benchmark in this console.
-pub fn bench(options: &Options) -> Result<ExitCode> {
+pub fn bench(options: &Options, arguments: &[String]) -> Result<ExitCode> {
     prepare(options, BENCH)?;
     let status = shell(&options.distro, RUN)
         .arg(BENCH)
+        .args(arguments)
         .status()
         .context("cannot run wsl.exe")?;
     Ok(if status.success() {

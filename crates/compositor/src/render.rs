@@ -112,7 +112,12 @@ fn allocate(id: WindowId, window: &mut HostWindow) -> Option<ToHost> {
     if content.w <= 0 || content.h <= 0 {
         return None;
     }
-    let (mut width, mut height) = bucket(content);
+    // Exactly the screen in fullscreen: only then may Windows scan it out.
+    let (mut width, mut height) = if window.fullscreen_size == Some((content.w, content.h)) {
+        (content.w, content.h)
+    } else {
+        bucket(content)
+    };
     let current = window.ring.as_ref().map(|ring| (ring.width, ring.height));
     // While resizing only grow; shrink once when the resize ends.
     if window.resizing

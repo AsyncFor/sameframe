@@ -7,8 +7,10 @@ use anyhow::{Context, Result, bail};
 use sameframe_protocol::WindowId;
 use windows::Win32::Foundation::{HANDLE, HWND, INVALID_HANDLE_VALUE, POINT, RECT};
 use windows::Win32::Graphics::CompositionSwapchain::{
-    CreatePresentationFactory, IPresentationBuffer, IPresentationFactory, IPresentationManager,
-    IPresentationSurface,
+    CompositionFrameInstanceKind_ScanoutOnScreen, CreatePresentationFactory,
+    ICompositionFramePresentStatistics, IPresentationBuffer, IPresentationFactory,
+    IPresentationManager, IPresentationSurface, PresentStatisticsKind_CompositionFrame,
+    PresentStatisticsKind_IndependentFlipFrame,
 };
 use windows::Win32::Graphics::Direct3D11::{D3D11_BOX, ID3D11Texture2D};
 use windows::Win32::Graphics::DirectComposition::{
@@ -17,7 +19,7 @@ use windows::Win32::Graphics::DirectComposition::{
     IDCompositionTarget, IDCompositionVisual, IDCompositionVisual2,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
+    DXGI_ALPHA_MODE_IGNORE, DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
     DXGI_FORMAT_B8G8R8A8_UNORM,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
@@ -122,8 +124,10 @@ impl Presenter {
             let surface = manager
                 .CreatePresentationSurface(surface_handle.0)
                 .context("CreatePresentationSurface failed")?;
-            surface.SetAlphaMode(DXGI_ALPHA_MODE_PREMULTIPLIED)?;
             surface.SetColorSpace(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709)?;
+            // How frames reach the screen; see `poll_direct`.
+            manager.EnablePresentStatisticsKind(PresentStatisticsKind_IndependentFlipFrame, 1)?;
+            manager.EnablePresentStatisticsKind(PresentStatisticsKind_CompositionFrame, 1)?;
 
             let target = device
                 .CreateTargetForHwnd(window, true)
@@ -186,12 +190,14 @@ impl Presenter {
             .context("AddBufferFromResource failed")
     }
 
-    /// Shows the top-left `width` x `height` pixels of `buffer`.
+    /// Shows the top-left `width` x `height` pixels of `buffer`, ignoring their
+    /// alpha if `opaque`.
     pub fn present(
         &self,
         buffer: &IPresentationBuffer,
         width: u32,
         height: u32,
+        opaque: bool,
     ) -> windows::core::Result<()> {
         let source = RECT {
             left: 0,
@@ -199,19 +205,63 @@ impl Presenter {
             right: width as i32,
             bottom: height as i32,
         };
+        let alpha = if opaque {
+            DXGI_ALPHA_MODE_IGNORE
+        } else {
+            DXGI_ALPHA_MODE_PREMULTIPLIED
+        };
         // SAFETY: the buffer was added to this manager. The source rectangle starts
         // empty, which would show nothing.
         unsafe {
+            self.surface.SetAlphaMode(alpha)?;
             self.surface.SetSourceRect(&source)?;
             self.surface.SetBuffer(buffer)?;
             self.manager.Present()
         }
     }
 
+    /// How the newest frames reached the screen, from the statistics queued
+    /// since the last call: `true` without composition.
+    // windows-rs names the statistics kinds in mixed case.
+    #[allow(non_upper_case_globals)]
+    pub fn poll_direct(&self) -> Option<bool> {
+        let mut direct = None;
+        // SAFETY: drains our own manager's queue, which ends with an error.
+        while let Ok(statistics) = unsafe { self.manager.GetNextPresentStatistics() } {
+            // SAFETY: a query.
+            match unsafe { statistics.GetKind() } {
+                PresentStatisticsKind_IndependentFlipFrame => direct = Some(true),
+                PresentStatisticsKind_CompositionFrame => {
+                    if let Ok(frame) = statistics.cast::<ICompositionFramePresentStatistics>() {
+                        direct = Some(scanned_out(&frame));
+                    }
+                }
+                _ => {}
+            }
+        }
+        direct
+    }
+
     /// Signaled when the manager is lost. Owned by the manager.
     pub fn lost_event(&self) -> Result<HANDLE> {
         // SAFETY: a query of our own manager.
         unsafe { self.manager.GetLostEvent() }.context("GetLostEvent failed")
+    }
+}
+
+/// Whether every display showing the composition frame scanned it out directly.
+fn scanned_out(frame: &ICompositionFramePresentStatistics) -> bool {
+    let mut count = 0;
+    let mut instances = std::ptr::null_mut();
+    // SAFETY: the array belongs to `frame`, which outlives the slice.
+    unsafe {
+        frame.GetDisplayInstanceArray(&mut count, &mut instances);
+        count > 0
+            && std::slice::from_raw_parts(instances, count as usize)
+                .iter()
+                .all(|instance| {
+                    instance.instanceKind == CompositionFrameInstanceKind_ScanoutOnScreen
+                })
     }
 }
 

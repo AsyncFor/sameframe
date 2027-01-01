@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use windows::Win32::Foundation::{GENERIC_ALL, HANDLE, NTSTATUS};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_HEAP_FLAG_SHARED, D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_DESC,
+    D3D12_HEAP_FLAGS, D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_DESC,
     D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
     D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS, D3D12_RESOURCE_STATE_COMMON, ID3D12Device,
     ID3D12Resource,
@@ -28,7 +28,12 @@ pub struct Allocation {
 unsafe impl Send for Allocation {}
 
 impl Allocation {
-    pub fn new(device: &ID3D12Device, width: u32, height: u32) -> Result<Self> {
+    pub fn new(
+        device: &ID3D12Device,
+        heap_flags: D3D12_HEAP_FLAGS,
+        width: u32,
+        height: u32,
+    ) -> Result<Self> {
         if !(1..=MAX_SIZE).contains(&width) || !(1..=MAX_SIZE).contains(&height) {
             bail!("texture size {width}x{height} is out of range");
         }
@@ -56,7 +61,7 @@ impl Allocation {
         unsafe {
             device.CreateCommittedResource(
                 &heap,
-                D3D12_HEAP_FLAG_SHARED,
+                heap_flags,
                 &desc,
                 D3D12_RESOURCE_STATE_COMMON,
                 None,

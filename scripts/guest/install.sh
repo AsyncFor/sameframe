@@ -46,7 +46,7 @@ if [[ -d $prebuilt ]]; then
 	rm -rf /opt/sameframe-mesa
 	tar -xzf "$prebuilt/sameframe-mesa.tar.gz" -C /opt --no-same-owner
 else
-	stamp=$(cat "$root"/mesa/*.patch "$here/build-mesa.sh" | sha256sum)
+	stamp=$(cat "$root"/mesa/*.patch "$root"/crates/compositor/protocols/*.xml "$here/build-mesa.sh" | sha256sum)
 	if [[ $(cat /opt/sameframe-mesa/.stamp 2>/dev/null) != "$stamp" ]]; then
 		bash "$here/build-mesa.sh"
 		echo "$stamp" >/opt/sameframe-mesa/.stamp

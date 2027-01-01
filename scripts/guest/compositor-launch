@@ -3,4 +3,6 @@
 . /opt/sameframe/bin/mesa-env
 XDG_RUNTIME_DIR=/run/user/$(id -u)
 export XDG_RUNTIME_DIR
+# Compositing goes ahead of a game's rendering on the GPU. Games do not get this.
+export D3D12_QUEUE_PRIORITY=high
 exec /opt/sameframe/bin/sameframe-compositor "$@"

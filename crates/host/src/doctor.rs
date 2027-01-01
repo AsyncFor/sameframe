@@ -212,7 +212,8 @@ fn present_stage() -> Result<()> {
     let presenter = Presenter::new(&gpu, &composition, window.hwnd)?;
     let mut buffers = Vec::new();
     for _ in 0..sameframe_protocol::RING {
-        let buffer = Allocation::new(&gpu.d3d12, window.width, window.height)?.open(&gpu)?;
+        let buffer =
+            Allocation::new(&gpu.d3d12, gpu.heap_flags, window.width, window.height)?.open(&gpu)?;
         let presentation = presenter.add_buffer(&buffer.texture)?;
         let mut view = None;
         // SAFETY: a render target view of our own texture.
@@ -246,7 +247,7 @@ fn present_stage() -> Result<()> {
             gpu.context.Flush();
         }
         presenter
-            .present(presentation, window.width, window.height)
+            .present(presentation, window.width, window.height, false)
             .with_context(|| format!("present of frame {frame} failed"))?;
         // SAFETY: waits for the next composition frame.
         unsafe { DCompositionWaitForCompositorClock(None, 100) };
@@ -270,7 +271,7 @@ fn duplicate_stage(options: &Options) -> Result<()> {
     };
     let gpu = Gpu::new(None)?;
     let vm = guest::vm_id(&options.distro)?;
-    let allocation = Allocation::new(&gpu.d3d12, 256, 256)?;
+    let allocation = Allocation::new(&gpu.d3d12, gpu.heap_flags, 256, 256)?;
     let before = messages()?;
     let start = Instant::now();
     let result = allocation.duplicate_into(vm);
@@ -289,7 +290,7 @@ fn duplicate_stage(options: &Options) -> Result<()> {
 fn claim_stage(options: &Options) -> Result<()> {
     let gpu = Gpu::new(None)?;
     let vm = guest::vm_id(&options.distro)?;
-    let allocation = Allocation::new(&gpu.d3d12, 256, 256)?;
+    let allocation = Allocation::new(&gpu.d3d12, gpu.heap_flags, 256, 256)?;
     let token = allocation.duplicate_into(vm)?;
     let mut claim = guest::wsl(&options.distro);
     claim.args([
@@ -326,7 +327,7 @@ impl GuestSession {
         let (guest, renderer) = Guest::start(session, vm, events.clone())?;
         println!("doctor: {}: guest renderer is {renderer}", stage.name());
         let gpu = Gpu::new(Some(&renderer))?;
-        let allocator = Allocator::spawn(gpu.d3d12.clone(), vm, events)?;
+        let allocator = Allocator::spawn(gpu.d3d12.clone(), gpu.heap_flags, vm, events)?;
         Ok(Self {
             guest,
             gpu,
@@ -446,7 +447,7 @@ fn loop_stage(session: &GuestSession) -> Result<()> {
                 ..
             })) => {
                 if !surface
-                    .present(generation, index, w, height)
+                    .present(generation, index, w, height, false)
                     .with_context(|| format!("present of frame {presented} failed"))?
                 {
                     bail!("frame {presented} uses the unknown generation {generation}");

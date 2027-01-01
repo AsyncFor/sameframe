@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="sameframe_sync_v1">
+  <interface name="sameframe_sync_v1" version="1">
+    <description summary="acquire fences without a DRM device">
+      Lets a client commit a buffer its GPU is still drawing into. WSL has no
+      DRM device, so the standard explicit synchronization protocols do not
+      apply: the fence is a file descriptor that polls readable once the GPU is
+      done, such as the eventfd of a D3D12 fence.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy this object"/>
+    </request>
+
+    <request name="set_acquire_fence">
+      <description summary="the fence of the surface's next commit">
+        The surface's next commit applies once the fence polls readable. A
+        second request before that commit replaces the fence.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="fence" type="fd"/>
+    </request>
+  </interface>
+</protocol>

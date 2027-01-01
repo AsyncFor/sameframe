@@ -84,7 +84,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: sameframe-mesa.tar.gz
-          key: mesa-ubuntu26.04-${{ hashFiles('mesa/*.patch', 'scripts/guest/build-mesa.sh') }}
+          key: mesa-ubuntu26.04-${{ hashFiles('mesa/*.patch', 'crates/compositor/protocols/*.xml', 'scripts/guest/build-mesa.sh') }}
       - if: steps.cache.outputs.cache-hit != 'true'
         run: |
           apt-get update

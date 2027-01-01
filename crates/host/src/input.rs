@@ -5,15 +5,22 @@
 
 use std::cell::{Cell, RefCell};
 
-use sameframe_protocol::ToGuest;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use sameframe_protocol::{Constraint, ToGuest};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, GetKeyboardLayoutNameW, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, ReleaseCapture,
     SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CAPITAL, VK_CONTROL, VK_F4,
     VK_MENU, VK_NUMLOCK, VK_PACKET, VK_PROCESSKEY, VK_SPACE,
 };
+use windows::Win32::UI::Input::{
+    GetRawInputData, HRAWINPUT, MOUSE_MOVE_ABSOLUTE, MOUSE_STATE, MOUSE_VIRTUAL_DESKTOP, RAWINPUT,
+    RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT, RIDEV_REMOVE, RIM_TYPEMOUSE,
+    RegisterRawInputDevices,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetMessageTime, MSG, PM_NOREMOVE, PeekMessageW, WM_CAPTURECHANGED, WM_INPUTLANGCHANGE,
+    ClipCursor, GetCursorPos, GetForegroundWindow, GetMessageTime, GetSystemMetrics, MSG,
+    PM_NOREMOVE, PeekMessageW, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
+    SYSTEM_METRICS_INDEX, SetCursorPos, WM_CAPTURECHANGED, WM_INPUT, WM_INPUTLANGCHANGE,
     WM_KEYDOWN, WM_KEYFIRST, WM_KEYLAST, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
     WM_RBUTTONUP, WM_SETFOCUS, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
@@ -37,6 +44,16 @@ struct Input {
     tracked: HWND,
     /// The Windows layout last sent to the guest.
     klid: [u16; 9],
+    /// The pointer lock or confinement in force.
+    constrained: Option<Constrained>,
+}
+
+#[derive(Clone, Copy)]
+struct Constrained {
+    hwnd: HWND,
+    constraint: Constraint,
+    /// The last absolute raw position, of devices that report no movement.
+    absolute: Option<(i32, i32)>,
 }
 
 thread_local! {
@@ -185,7 +202,14 @@ pub fn handle(
                 num_lock: toggled(VK_NUMLOCK.0),
             });
         }
+        // With an active constraint; Windows cleans up after `DefWindowProcW`.
+        WM_INPUT => {
+            raw_motion(lparam);
+            return None;
+        }
         WM_KILLFOCUS => {
+            // At once: the guest may take a while to answer.
+            release();
             // The guest releases every key it holds.
             INPUT.with_borrow_mut(|input| input.keys = [0; 4]);
             send(ToGuest::KeyboardFocus {
@@ -217,8 +241,190 @@ fn track_leave(hwnd: HWND) {
     }
 }
 
+/// Holds the pointer as the guest asks. A lock or confinement is taken only
+/// while the window is in front.
+pub fn constrain(hwnd: HWND, constraint: Constraint) {
+    // SAFETY: a plain query.
+    let front = unsafe { GetForegroundWindow() } == hwnd;
+    match constraint {
+        Constraint::Free { warp } => {
+            if release()
+                && front
+                && let Some((x, y)) = warp
+            {
+                let origin = window::client_origin(hwnd);
+                // SAFETY: moves the cursor.
+                let _ = unsafe { SetCursorPos(origin.x + x, origin.y + y) };
+            }
+        }
+        Constraint::Locked | Constraint::Confined(_) if front => {
+            register_raw_mouse(Some(hwnd));
+            INPUT.with_borrow_mut(|input| {
+                input.constrained = Some(Constrained {
+                    hwnd,
+                    constraint,
+                    absolute: None,
+                });
+            });
+            clip(hwnd, constraint);
+        }
+        Constraint::Locked | Constraint::Confined(_) => {}
+    }
+}
+
+/// Lets the pointer go. `false` if it was not held.
+fn release() -> bool {
+    if INPUT
+        .with_borrow_mut(|input| input.constrained.take())
+        .is_none()
+    {
+        return false;
+    }
+    register_raw_mouse(None);
+    // SAFETY: removes the clip rectangle.
+    let _ = unsafe { ClipCursor(None) };
+    true
+}
+
+/// Starts raw mouse input to `target`, or stops it.
+fn register_raw_mouse(target: Option<HWND>) {
+    let device = RAWINPUTDEVICE {
+        // The generic desktop page's mouse.
+        usUsagePage: 1,
+        usUsage: 2,
+        dwFlags: if target.is_some() {
+            Default::default()
+        } else {
+            RIDEV_REMOVE
+        },
+        hwndTarget: target.unwrap_or_default(),
+    };
+    // SAFETY: one device description.
+    let registered =
+        unsafe { RegisterRawInputDevices(&[device], size_of::<RAWINPUTDEVICE>() as u32) };
+    if let Err(error) = registered {
+        eprintln!("sameframe: cannot change raw mouse input: {error}");
+    }
+}
+
+/// Keeps the cursor where the constraint allows it.
+fn clip(hwnd: HWND, constraint: Constraint) {
+    let origin = window::client_origin(hwnd);
+    let area = if let Constraint::Confined(area) = constraint {
+        RECT {
+            left: origin.x + area.x,
+            top: origin.y + area.y,
+            right: origin.x + area.x + area.w,
+            bottom: origin.y + area.y + area.h,
+        }
+    } else {
+        // Locked: one pixel, where the cursor is, inside the window.
+        let mut cursor = POINT::default();
+        // SAFETY: a plain query.
+        let _ = unsafe { GetCursorPos(&mut cursor) };
+        let (width, height) = window::client_size(hwnd);
+        let x = cursor.x.clamp(origin.x, origin.x + width.max(1) - 1);
+        let y = cursor.y.clamp(origin.y, origin.y + height.max(1) - 1);
+        RECT {
+            left: x,
+            top: y,
+            right: x + 1,
+            bottom: y + 1,
+        }
+    };
+    // SAFETY: a rectangle in screen coordinates.
+    let _ = unsafe { ClipCursor(Some(&area)) };
+}
+
+/// Moves the clip rectangle along after the window moved or changed size.
+pub fn reclip(hwnd: HWND) {
+    if let Some(held) = INPUT.with_borrow(|input| input.constrained)
+        && held.hwnd == hwnd
+    {
+        clip(hwnd, held.constraint);
+    }
+}
+
+/// `WM_INPUT`: raw mouse movement while the pointer is held.
+fn raw_motion(lparam: LPARAM) {
+    if INPUT.with_borrow(|input| input.constrained.is_none()) {
+        return;
+    }
+    let mut raw = RAWINPUT::default();
+    let mut size = size_of::<RAWINPUT>() as u32;
+    // SAFETY: writes at most `size` bytes.
+    let read = unsafe {
+        GetRawInputData(
+            HRAWINPUT(lparam.0 as _),
+            RID_INPUT,
+            Some((&raw mut raw).cast()),
+            &mut size,
+            size_of::<RAWINPUTHEADER>() as u32,
+        )
+    };
+    if read == u32::MAX || raw.header.dwType != RIM_TYPEMOUSE.0 {
+        return;
+    }
+    // SAFETY: a mouse event holds the mouse data.
+    let mouse = unsafe { raw.data.mouse };
+    let delta = if mouse.usFlags.0 & MOUSE_MOVE_ABSOLUTE.0 != 0 {
+        // Remote desktop tools and virtual machines report positions.
+        let position = (mouse.lLastX, mouse.lLastY);
+        let previous = INPUT.with_borrow_mut(|input| {
+            input
+                .constrained
+                .as_mut()
+                .and_then(|held| held.absolute.replace(position))
+        });
+        // SAFETY: plain queries.
+        absolute_delta(previous, position, mouse.usFlags, |index| unsafe {
+            GetSystemMetrics(index)
+        })
+    } else {
+        Some((f64::from(mouse.lLastX), f64::from(mouse.lLastY)))
+    };
+    if let Some((dx, dy)) = delta
+        && (dx != 0.0 || dy != 0.0)
+    {
+        send(ToGuest::RelativeMotion { dx, dy });
+    }
+}
+
+/// The movement from `previous` to `position` in pixels. Both are absolute, in
+/// 0..=65535 of the primary screen, or of the virtual desktop if `flags` say so.
+fn absolute_delta(
+    previous: Option<(i32, i32)>,
+    position: (i32, i32),
+    flags: MOUSE_STATE,
+    metrics: impl Fn(SYSTEM_METRICS_INDEX) -> i32,
+) -> Option<(f64, f64)> {
+    let previous = previous?;
+    let (width, height) = if flags.0 & MOUSE_VIRTUAL_DESKTOP.0 != 0 {
+        (SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN)
+    } else {
+        (SM_CXSCREEN, SM_CYSCREEN)
+    };
+    let pixels = |from: i32, to: i32, size: i32| f64::from(to - from) * f64::from(size) / 65535.0;
+    Some((
+        pixels(previous.0, position.0, metrics(width)),
+        pixels(previous.1, position.1, metrics(height)),
+    ))
+}
+
 /// Sends the position of a mouse message in the root window's coordinates.
 fn motion(data: &WindowData, lparam: LPARAM) {
+    // A locked pointer does not move; raw motion reports the mouse.
+    if INPUT.with_borrow(|input| {
+        matches!(
+            input.constrained,
+            Some(Constrained {
+                constraint: Constraint::Locked,
+                ..
+            })
+        )
+    }) {
+        return;
+    }
     let (x, y) = data.origin.get();
     send(ToGuest::PointerMotion {
         window: data.root,
@@ -363,4 +569,34 @@ fn evdev(extended: bool, scancode: u32) -> Option<u32> {
         (true, 0x24) => 166,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 1920x1080 primary screen in a 3840x1200 virtual desktop.
+    fn metrics(index: SYSTEM_METRICS_INDEX) -> i32 {
+        match index {
+            SM_CXSCREEN => 1920,
+            SM_CYSCREEN => 1080,
+            SM_CXVIRTUALSCREEN => 3840,
+            SM_CYVIRTUALSCREEN => 1200,
+            other => panic!("unexpected metric {other:?}"),
+        }
+    }
+
+    #[test]
+    fn first_absolute_position_only_sets_the_reference() {
+        let delta = absolute_delta(None, (100, 200), MOUSE_MOVE_ABSOLUTE, metrics);
+        assert_eq!(delta, None);
+    }
+
+    #[test]
+    fn absolute_movement_is_in_pixels_of_the_screen_it_refers_to() {
+        let moved = |flags| absolute_delta(Some((0, 65535)), (65535, 0), flags, metrics);
+        assert_eq!(moved(MOUSE_MOVE_ABSOLUTE), Some((1920.0, -1080.0)));
+        let virtual_desktop = MOUSE_STATE(MOUSE_MOVE_ABSOLUTE.0 | MOUSE_VIRTUAL_DESKTOP.0);
+        assert_eq!(moved(virtual_desktop), Some((3840.0, -1200.0)));
+    }
 }

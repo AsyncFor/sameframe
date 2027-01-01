@@ -44,7 +44,7 @@ Run `sameframe install` again after a WSL update or after downloading a new rele
 | `sameframe <app> [args]` | Runs a Linux app, starting the host in the background if needed |
 | `sameframe stop` | Closes every Linux window and the host |
 | `sameframe install` | Installs or updates the Linux side |
-| `sameframe bench` | Measures frame times and latency, in under 2 s |
+| `sameframe bench [--uncapped] [--fullscreen]` | Measures frame times and latency, in under 2 s |
 | `sameframe doctor` | Checks that sharing and presentation work (run `sameframe stop` first) |
 | `sameframe host` | Runs the host in the current console, for debugging |
 
@@ -55,18 +55,32 @@ is one of the commands above.
 From a terminal inside WSL, `sameframe-run <app>` works while the host is running.
 Apps started from a terminal that was opened with sameframe use it too.
 
+## Games
+
+For native Linux games using OpenGL or OpenGL ES on Wayland:
+
+- A fullscreen game's frames go straight to the screen, skipping the Windows
+  compositor, where Windows allows it. The log says which happens.
+- A game can lock or confine the mouse and read raw mouse movement while its window is
+  in front. Alt+Tab frees the mouse.
+
 ## Benchmark
 
 ```text
 sameframe bench: 640x480, D3D12 (NVIDIA GeForce RTX 3060), display 240.0 Hz
                 avg    p50    p99    max
-frame time     4.17   4.17   4.24   4.25  ms  (240.0 fps, 0 late)
-latency        1.81   1.68   3.26   3.45  ms  (commit to Windows compositor, 0 discarded)
+frame time     4.16   4.17   4.99   5.27  ms  (240.3 fps, 0 late)
+latency        1.97   1.74   5.53   6.26  ms  (commit to Windows compositor, 0 discarded)
+screen       0% of frames went straight to the screen
 ```
 
 - **frame time**: time between frames the app is asked to draw.
 - **latency**: from the app's commit until the frame is handed to the Windows
   compositor. The screen shows it at the next refresh.
+- **screen**: frames Windows displayed without composing them.
+
+`--fullscreen` measures a fullscreen window. `--uncapped` draws as fast as it can, with
+2 ms of CPU and 2 ms of GPU work per frame, like a game without vsync.
 
 ## Troubleshooting
 
@@ -87,7 +101,8 @@ Windows: sameframe.exe                              WSL2: sameframe-compositor
   file descriptor.
 - A patched Mesa (`mesa/`, installed to `/opt/sameframe-mesa`) lets applications hand
   GPU buffers to the compositor. The distribution's Mesa is not touched. Apps that draw
-  on the CPU work too, with one copy.
+  on the CPU work too, with one copy. The app does not wait for its GPU: it sends a
+  fence with the buffer, and the compositor waits for it.
 - The kernel module and the texture sharing rely on undocumented Windows and kernel
   interfaces, so an update can break them. `sameframe doctor` detects that.
 

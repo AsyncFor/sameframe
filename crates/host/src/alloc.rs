@@ -5,7 +5,7 @@ use std::sync::mpsc::{Sender, channel};
 
 use anyhow::{Context, Result};
 use sameframe_protocol::{RING, WindowId};
-use windows::Win32::Graphics::Direct3D12::ID3D12Device;
+use windows::Win32::Graphics::Direct3D12::{D3D12_HEAP_FLAGS, ID3D12Device};
 use windows::core::GUID;
 
 use crate::events::{Event, Events};
@@ -35,7 +35,12 @@ pub struct Allocator {
 }
 
 impl Allocator {
-    pub fn spawn(device: ID3D12Device, vm: GUID, events: Events) -> Result<Self> {
+    pub fn spawn(
+        device: ID3D12Device,
+        heap_flags: D3D12_HEAP_FLAGS,
+        vm: GUID,
+        events: Events,
+    ) -> Result<Self> {
         let (requests, queue) = channel::<Request>();
         let device = Device(device);
         std::thread::Builder::new()
@@ -43,7 +48,7 @@ impl Allocator {
             .spawn(move || {
                 let device = device;
                 for request in queue {
-                    let textures = allocate(&device.0, vm, request);
+                    let textures = allocate(&device.0, heap_flags, vm, request);
                     events.post(Event::Allocated(Allocated { request, textures }));
                 }
             })
@@ -59,12 +64,13 @@ impl Allocator {
 
 fn allocate(
     device: &ID3D12Device,
+    heap_flags: D3D12_HEAP_FLAGS,
     vm: GUID,
     request: Request,
 ) -> Result<[(Allocation, u64); RING]> {
     let mut textures = Vec::with_capacity(RING);
     for _ in 0..RING {
-        let texture = Allocation::new(device, request.width, request.height)?;
+        let texture = Allocation::new(device, heap_flags, request.width, request.height)?;
         let token = texture.duplicate_into(vm)?;
         textures.push((texture, token));
     }

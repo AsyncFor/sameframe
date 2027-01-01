@@ -1,0 +1,233 @@
+diff --git a/src/egl/drivers/dri2/egl_dri2.h b/src/egl/drivers/dri2/egl_dri2.h
+index 9337df6..153be59 100644
+--- a/src/egl/drivers/dri2/egl_dri2.h
++++ b/src/egl/drivers/dri2/egl_dri2.h
+@@ -288,6 +288,7 @@ struct dri2_egl_display {
+    struct wl_fixes *wl_fixes;
+    struct zwp_linux_dmabuf_v1 *wl_dmabuf;
+    struct wp_presentation *wp_presentation;
++   struct sameframe_sync_v1 *sameframe_sync;
+    struct dri2_wl_formats formats;
+    struct zwp_linux_dmabuf_feedback_v1 *wl_dmabuf_feedback;
+    struct dmabuf_feedback_format_table format_table;
+diff --git a/src/egl/drivers/dri2/platform_wayland.c b/src/egl/drivers/dri2/platform_wayland.c
+index ca840dc..c7e6db5 100644
+--- a/src/egl/drivers/dri2/platform_wayland.c
++++ b/src/egl/drivers/dri2/platform_wayland.c
+@@ -57,6 +57,7 @@
+ #include <loader_wayland_helper.h>
+ 
+ #include "linux-dmabuf-unstable-v1-client-protocol.h"
++#include "sameframe-sync-v1-client-protocol.h"
+ #ifdef HAVE_BIND_WL_DISPLAY
+ #include "wayland-drm-client-protocol.h"
+ #endif
+@@ -1851,15 +1852,22 @@ dri2_wl_swap_buffers_with_damage(_EGLDisplay *disp, _EGLSurface *draw,
+    dri2_flush_drawable_for_swapbuffers(disp, draw);
+ 
+    /* The buffer we are about to attach carries no implicit fence, so submitting
+-    * the frame is not enough -- the compositor would sample it mid-draw. Block
+-    * until the GPU is actually done with it. */
+-   if (dri2_dpy->swrast_dmabuf)
++    * the frame is not enough -- the compositor would sample it mid-draw. Either
++    * hand it the frame's fence along with the commit, or block until the GPU is
++    * done with the frame. */
++   int fence_fd = -1;
++   if (dri2_dpy->swrast_dmabuf && dri2_dpy->sameframe_sync)
++      fence_fd = dri_get_frame_fence_fd(dri2_surf->dri_drawable);
++   if (dri2_dpy->swrast_dmabuf && fence_fd < 0)
+       dri_finish_drawable(dri2_surf->dri_drawable);
+ 
+    dri_invalidate_drawable(dri2_surf->dri_drawable);
+ 
+-   if (dri2_surf->throttle_callback && throttle(dri2_dpy, dri2_surf) == -1)
++   if (dri2_surf->throttle_callback && throttle(dri2_dpy, dri2_surf) == -1) {
++      if (fence_fd >= 0)
++         close(fence_fd);
+       return -1;
++   }
+ 
+    for (int i = 0; i < ARRAY_SIZE(dri2_surf->color_buffers); i++)
+       if (dri2_surf->color_buffers[i].age > 0)
+@@ -1867,8 +1875,11 @@ dri2_wl_swap_buffers_with_damage(_EGLDisplay *disp, _EGLSurface *draw,
+ 
+    /* Make sure we have a back buffer in case we're swapping without ever
+     * rendering. */
+-   if (update_buffers_if_needed(dri2_surf, &flow) < 0)
++   if (update_buffers_if_needed(dri2_surf, &flow) < 0) {
++      if (fence_fd >= 0)
++         close(fence_fd);
+       return _eglError(EGL_BAD_ALLOC, "dri2_swap_buffers");
++   }
+ 
+    if (draw->SwapInterval > 0) {
+       dri2_surf->throttle_callback =
+@@ -1891,8 +1902,11 @@ dri2_wl_swap_buffers_with_damage(_EGLDisplay *disp, _EGLSurface *draw,
+          image = dri2_surf->current->dri_image;
+ 
+       buffer = create_wl_buffer(dri2_dpy, dri2_surf, image);
+-      if (buffer == NULL)
++      if (buffer == NULL) {
++         if (fence_fd >= 0)
++            close(fence_fd);
+          return _eglError(EGL_BAD_ALLOC, "dri2_swap_buffers");
++      }
+       loader_wayland_wrap_buffer(&dri2_surf->current->wayland_buffer, buffer);
+ 
+       dri2_surf->current->wl_release = false;
+@@ -1938,6 +1952,13 @@ dri2_wl_swap_buffers_with_damage(_EGLDisplay *disp, _EGLSurface *draw,
+                                         &dri2_surf->current->wayland_buffer,
+                                         NULL);
+ 
++   if (fence_fd >= 0) {
++      sameframe_sync_v1_set_acquire_fence(dri2_dpy->sameframe_sync,
++                                          dri2_surf->wayland_surface.wrapper,
++                                          fence_fd);
++      close(fence_fd);
++   }
++
+    wl_surface_commit(dri2_surf->wayland_surface.wrapper);
+ 
+    /* If we're not waiting for a frame callback then we'll at least throttle
+@@ -2319,6 +2340,9 @@ registry_handle_global_drm(void *data, struct wl_registry *registry,
+          wl_registry_bind(registry, name, &wp_presentation_interface, 1);
+       wp_presentation_add_listener(dri2_dpy->wp_presentation,
+                                    &presentation_listener, dri2_dpy);
++   } else if (strcmp(interface, sameframe_sync_v1_interface.name) == 0) {
++      dri2_dpy->sameframe_sync =
++         wl_registry_bind(registry, name, &sameframe_sync_v1_interface, 1);
+ #ifdef WL_FIXES_INTERFACE
+    } else if (strcmp(interface, wl_fixes_interface.name) == 0) {
+       dri2_dpy->wl_fixes = wl_registry_bind(registry, name, &wl_fixes_interface, 1);
+@@ -3330,6 +3354,8 @@ dri2_teardown_wayland(struct dri2_egl_display *dri2_dpy)
+    dri2_wl_formats_fini(&dri2_dpy->formats);
+    if (dri2_dpy->wp_presentation)
+       wp_presentation_destroy(dri2_dpy->wp_presentation);
++   if (dri2_dpy->sameframe_sync)
++      sameframe_sync_v1_destroy(dri2_dpy->sameframe_sync);
+ #ifdef HAVE_BIND_WL_DISPLAY
+    if (dri2_dpy->wl_drm)
+       wl_drm_destroy(dri2_dpy->wl_drm);
+diff --git a/src/egl/meson.build b/src/egl/meson.build
+index f9b0e34..5acfa3a 100644
+--- a/src/egl/meson.build
++++ b/src/egl/meson.build
+@@ -124,6 +124,7 @@ if with_dri
+     files_egl += files('drivers/dri2/platform_wayland.c')
+     files_egl += wp_files['linux-dmabuf-unstable-v1']
+     files_egl += wp_files['presentation-time']
++    files_egl += wp_files['sameframe-sync-v1']
+     if with_wayland_bind_display
+       files_egl += [wayland_drm_client_protocol_h]
+       link_for_egl += [libwayland_drm]
+diff --git a/src/gallium/drivers/d3d12/d3d12_fence.cpp b/src/gallium/drivers/d3d12/d3d12_fence.cpp
+index 9a4c021..a527017 100644
+--- a/src/gallium/drivers/d3d12/d3d12_fence.cpp
++++ b/src/gallium/drivers/d3d12/d3d12_fence.cpp
+@@ -26,6 +26,7 @@
+ #include "d3d12_context.h"
+ #include "d3d12_screen.h"
+ 
++#include "util/os_file.h"
+ #include "util/u_memory.h"
+ 
+ #include <dxguids/dxguids.h>
+@@ -183,9 +184,21 @@ d3d12_fence_wait_impl(struct d3d12_fence *fence, ID3D12CommandQueue *queue, uint
+    queue->Wait(fence->cmdqueue_fence, value);
+ }
+ 
++#ifndef _WIN32
++/* The fence's eventfd, which stays readable once the fence is signaled. */
++static int
++fence_get_fd(struct pipe_screen *pscreen, struct pipe_fence_handle *pfence)
++{
++   return os_dupfd_cloexec(d3d12_fence(pfence)->event_fd);
++}
++#endif
++
+ void
+ d3d12_screen_fence_init(struct pipe_screen *pscreen)
+ {
+    pscreen->fence_reference = fence_reference;
+    pscreen->fence_finish = fence_finish;
++#ifndef _WIN32
++   pscreen->fence_get_fd = fence_get_fd;
++#endif
+ }
+diff --git a/src/gallium/frontends/dri/dri_drawable.c b/src/gallium/frontends/dri/dri_drawable.c
+index 6eb7b8a..f580c03 100644
+--- a/src/gallium/frontends/dri/dri_drawable.c
++++ b/src/gallium/frontends/dri/dri_drawable.c
+@@ -618,6 +618,21 @@ dri_finish_drawable(struct dri_drawable *dPriv)
+    }
+ }
+ 
++/**
++ * The fence of the frame dri_flush() just submitted for a swap, as a file
++ * descriptor that polls readable once the GPU is done, or -1.
++ */
++int
++dri_get_frame_fence_fd(struct dri_drawable *drawable)
++{
++   struct pipe_screen *screen = drawable->screen->base.screen;
++
++   if (!drawable->throttle_fence || !screen->fence_get_fd)
++      return -1;
++
++   return screen->fence_get_fd(screen, drawable->throttle_fence);
++}
++
+ /**
+  * dri_throttle - A DRI2ThrottleExtension throttling function.
+  */
+diff --git a/src/gallium/frontends/dri/dri_drawable.h b/src/gallium/frontends/dri/dri_drawable.h
+index 9a36ce0..67650f9 100644
+--- a/src/gallium/frontends/dri/dri_drawable.h
++++ b/src/gallium/frontends/dri/dri_drawable.h
+@@ -158,6 +158,9 @@ dri_flush_drawable(struct dri_drawable *dPriv);
+ void
+ dri_finish_drawable(struct dri_drawable *dPriv);
+ 
++int
++dri_get_frame_fence_fd(struct dri_drawable *drawable);
++
+ void
+ drisw_update_tex_buffer(struct dri_drawable *drawable,
+                         struct dri_context *ctx,
+diff --git a/src/gallium/frontends/dri/dri_util.h b/src/gallium/frontends/dri/dri_util.h
+index 282d2c9..1d648ac 100644
+--- a/src/gallium/frontends/dri/dri_util.h
++++ b/src/gallium/frontends/dri/dri_util.h
+@@ -189,6 +189,8 @@ PUBLIC void
+ dri_flush_drawable(struct dri_drawable *dPriv);
+ PUBLIC void
+ dri_finish_drawable(struct dri_drawable *dPriv);
++PUBLIC int
++dri_get_frame_fence_fd(struct dri_drawable *drawable);
+ PUBLIC void
+ dri_flush(struct dri_context *cPriv,
+           struct dri_drawable *dPriv,
+diff --git a/src/gallium/targets/dri/dri.sym.in b/src/gallium/targets/dri/dri.sym.in
+index bc172f9..9ed566a 100644
+--- a/src/gallium/targets/dri/dri.sym.in
++++ b/src/gallium/targets/dri/dri.sym.in
+@@ -28,6 +28,7 @@
+ 		dri_query_renderer_integer;
+ 		dri_flush_drawable;
+ 		dri_finish_drawable;
++		dri_get_frame_fence_fd;
+ 		dri_flush;
+ 		dri_invalidate_drawable;
+ 		dri2GalliumConfigQuery*;
+diff --git a/src/loader/meson.build b/src/loader/meson.build
+index a8603ad..53058e2 100644
+--- a/src/loader/meson.build
++++ b/src/loader/meson.build
+@@ -17,6 +17,7 @@ if with_platform_wayland
+   foreach name, xml : wp_protos
+     wp_files += {name : mod_wl.scan_xml(xml, include_core_only : false)}
+   endforeach
++  wp_files += {'sameframe-sync-v1': mod_wl.scan_xml(files('sameframe-sync-v1.xml'), include_core_only : false)}
+ 
+   libloader_wayland_helper = static_library(
+     'loader_wayland_helper',

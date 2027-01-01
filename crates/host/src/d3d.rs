@@ -5,10 +5,13 @@ use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
-    D3D11_CREATE_DEVICE_SINGLETHREADED, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device1,
-    ID3D11DeviceContext,
+    D3D11_CREATE_DEVICE_SINGLETHREADED, D3D11_FEATURE_DATA_DISPLAYABLE, D3D11_FEATURE_DISPLAYABLE,
+    D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device1, ID3D11DeviceContext,
 };
-use windows::Win32::Graphics::Direct3D12::{D3D12CreateDevice, ID3D12Device};
+use windows::Win32::Graphics::Direct3D12::{
+    D3D12_HEAP_FLAG_ALLOW_DISPLAY, D3D12_HEAP_FLAG_SHARED, D3D12_HEAP_FLAGS, D3D12CreateDevice,
+    ID3D12Device,
+};
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1, IDXGIFactory1,
 };
@@ -19,6 +22,9 @@ pub struct Gpu {
     /// Single threaded: only the thread that created the [`Gpu`] may use it.
     pub d3d11: ID3D11Device1,
     pub context: ID3D11DeviceContext,
+    /// For the shared textures: displayable where the driver can, so that
+    /// Windows may scan them out without composing.
+    pub heap_flags: D3D12_HEAP_FLAGS,
 }
 
 impl Gpu {
@@ -49,14 +55,34 @@ impl Gpu {
             )
         }
         .context("D3D11CreateDevice failed")?;
+        let d3d11: ID3D11Device1 = d3d11
+            .context("D3D11CreateDevice returned no device")?
+            .cast()
+            .context("no ID3D11Device1")?;
         Ok(Self {
             d3d12: d3d12.context("D3D12CreateDevice returned no device")?,
-            d3d11: d3d11
-                .context("D3D11CreateDevice returned no device")?
-                .cast()
-                .context("no ID3D11Device1")?,
+            heap_flags: heap_flags(&d3d11),
+            d3d11,
             context: context.context("D3D11CreateDevice returned no context")?,
         })
+    }
+}
+
+fn heap_flags(device: &ID3D11Device1) -> D3D12_HEAP_FLAGS {
+    let mut support = D3D11_FEATURE_DATA_DISPLAYABLE::default();
+    // SAFETY: writes at most the structure passed. Fails on Windows without
+    // displayable surfaces.
+    let queried = unsafe {
+        device.CheckFeatureSupport(
+            D3D11_FEATURE_DISPLAYABLE,
+            std::ptr::from_mut(&mut support).cast(),
+            size_of_val(&support) as u32,
+        )
+    };
+    if queried.is_ok() && support.DisplayableTexture.as_bool() {
+        D3D12_HEAP_FLAG_SHARED | D3D12_HEAP_FLAG_ALLOW_DISPLAY
+    } else {
+        D3D12_HEAP_FLAG_SHARED
     }
 }
 

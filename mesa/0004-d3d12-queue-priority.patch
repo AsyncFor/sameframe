@@ -1,0 +1,16 @@
+diff --git a/src/gallium/drivers/d3d12/d3d12_screen.cpp b/src/gallium/drivers/d3d12/d3d12_screen.cpp
+index 43cc057..e3ba819 100644
+--- a/src/gallium/drivers/d3d12/d3d12_screen.cpp
++++ b/src/gallium/drivers/d3d12/d3d12_screen.cpp
+@@ -1462,6 +1462,11 @@ d3d12_init_screen_command_queue(struct d3d12_screen *screen, D3D12_COMMAND_QUEUE
+    queue_desc.Type = screen->queue_type;
+    queue_desc.Flags = queue_flags;
+ 
++   /* For a compositor, whose small frames must not queue behind a game's. */
++   const char *priority = debug_get_option("D3D12_QUEUE_PRIORITY", NULL);
++   if (priority && !strcmp(priority, "high"))
++      queue_desc.Priority = D3D12_COMMAND_QUEUE_PRIORITY_HIGH;
++
+ #ifndef _GAMING_XBOX
+    ID3D12Device9 *device9 = NULL;
+    if (SUCCEEDED(screen->dev->QueryInterface(&device9))) {

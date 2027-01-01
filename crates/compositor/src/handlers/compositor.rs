@@ -5,14 +5,14 @@ use smithay::reexports::wayland_server::Client;
 use smithay::reexports::wayland_server::protocol::{wl_buffer, wl_surface::WlSurface};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
-    CompositorClientState, CompositorHandler, CompositorState, get_parent, is_sync_subsurface,
-    with_states,
+    CompositorClientState, CompositorHandler, CompositorState, is_sync_subsurface, with_states,
 };
 use smithay::wayland::shm::{ShmHandler, ShmState};
 use smithay::{delegate_compositor, delegate_shm};
 
 use crate::state::{ClientState, State};
-use crate::window::{Role, wants_frame};
+use crate::sync;
+use crate::window::{Role, root_of, wants_frame};
 
 impl CompositorHandler for State {
     fn compositor_state(&mut self) -> &mut CompositorState {
@@ -26,18 +26,18 @@ impl CompositorHandler for State {
             .compositor
     }
 
+    fn new_surface(&mut self, surface: &WlSurface) {
+        sync::watch(surface);
+    }
+
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
         log_buffer_type(surface);
         self.popups.commit(surface);
-        if !is_sync_subsurface(surface) {
-            let mut root = surface.clone();
-            while let Some(parent) = get_parent(&root) {
-                root = parent;
-            }
-            if let Some(id) = self.window_of(&root) {
-                self.committed(id);
-            }
+        if !is_sync_subsurface(surface)
+            && let Some(id) = self.window_of(&root_of(surface))
+        {
+            self.committed(id);
         }
         self.cursor_committed(surface);
         if wants_frame(surface) {

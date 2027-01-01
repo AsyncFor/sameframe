@@ -8,7 +8,8 @@ use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Physical, Rectangle, Serial, Size, Transform};
 use smithay::wayland::compositor::{
-    SurfaceAttributes, TraversalAction, send_surface_state, with_states, with_surface_tree_downward,
+    SurfaceAttributes, TraversalAction, get_parent, send_surface_state, with_states,
+    with_surface_tree_downward,
 };
 use smithay::wayland::fractional_scale::with_fractional_scale;
 use smithay::wayland::shell::xdg::{
@@ -51,6 +52,8 @@ pub struct HostWindow {
     pub scale: f64,
     pub visible: bool,
     pub resizing: bool,
+    /// The host's size of a fullscreen window, for textures of exactly it.
+    pub fullscreen_size: Option<(i32, i32)>,
     /// The monitor work area relative to the window's client origin, physical.
     pub bounds: Rect,
     pub ring: Option<Ring>,
@@ -87,6 +90,7 @@ impl HostWindow {
             scale,
             visible: true,
             resizing: false,
+            fullscreen_size: None,
             bounds,
             ring: None,
             pending: None,
@@ -110,6 +114,7 @@ impl HostWindow {
         self.pending = None;
         self.tracker = None;
         self.sent = Sent::default();
+        self.fullscreen_size = None;
     }
 
     /// The part of the surface tree the window shows: the xdg window geometry,
@@ -216,6 +221,15 @@ pub fn geometry(surface: &WlSurface) -> Rectangle<i32, Logical> {
     })
     .and_then(|geometry| geometry.intersection(bbox))
     .unwrap_or(bbox)
+}
+
+/// The surface at the top of `surface`'s subsurface tree.
+pub fn root_of(surface: &WlSurface) -> WlSurface {
+    let mut root = surface.clone();
+    while let Some(parent) = get_parent(&root) {
+        root = parent;
+    }
+    root
 }
 
 /// Whether the commit asked to hear about the next frame.

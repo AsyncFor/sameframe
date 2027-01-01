@@ -32,7 +32,8 @@ const USAGE: &str = "\
 usage: sameframe [options] COMMAND [ARGS...]   run a Linux app in a Windows window
        sameframe stop                          close every window and the host
        sameframe [options] install             install or update the Linux side in WSL
-       sameframe [options] bench               measure frame times and latency (under 2 s)
+       sameframe [options] bench [--uncapped] [--fullscreen]
+                                               measure frame times and latency (under 2 s)
        sameframe [options] host                run the host in this console
        sameframe [options] doctor [--stage present|duplicate|claim|pixels|loop]
 options:
@@ -96,7 +97,11 @@ fn start() -> Result<ExitCode> {
             "doctor" if action.is_none() => action = Some(Action::Doctor),
             "stop" if action.is_none() => action = Some(Action::Stop),
             "install" if action.is_none() => action = Some(Action::Install),
-            "bench" if action.is_none() => action = Some(Action::Bench),
+            "bench" if action.is_none() => {
+                action = Some(Action::Bench);
+                // Everything after `bench` is for the benchmark.
+                command.extend(args.by_ref());
+            }
             "--" if action.is_none() => command.extend(args.by_ref()),
             // Everything after the command belongs to it.
             _ if action.is_none() && !arg.starts_with('-') => {
@@ -120,7 +125,7 @@ fn start() -> Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
         Some(Action::Install) => return install::install(&options.distro),
-        Some(Action::Bench) => return launch::bench(&options),
+        Some(Action::Bench) => return launch::bench(&options, &command),
         Some(Action::Host | Action::Doctor) => {}
     }
     // SAFETY: process-wide setup before any window exists.

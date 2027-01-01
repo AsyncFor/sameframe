@@ -8,7 +8,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 pub const PORT: u32 = 44100;
 /// Number of shared textures per window.
 pub const RING: usize = 3;
@@ -86,6 +86,8 @@ pub enum ToGuest {
         window: WindowId,
         generation: u32,
         index: u8,
+        /// Windows showed the window's last reported frame without composing it.
+        direct: bool,
     },
     VSync,
     Configure {
@@ -120,6 +122,11 @@ pub enum ToGuest {
     PointerAxis {
         x_v120: i32,
         y_v120: i32,
+    },
+    /// Raw mouse movement while the pointer is constrained, in mouse counts.
+    RelativeMotion {
+        dx: f64,
+        dy: f64,
     },
     Key {
         evdev: u32,
@@ -212,6 +219,23 @@ pub enum ToHost {
         window: WindowId,
     },
     Cursor(Cursor),
+    /// How the pointer is held for the window; see [`Constraint`].
+    Constrain {
+        window: WindowId,
+        constraint: Constraint,
+    },
+}
+
+/// A pointer constraint. Positions are physical pixels from the window's client
+/// origin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Constraint {
+    /// Released; the cursor is put at `warp`, if given.
+    Free { warp: Option<(i32, i32)> },
+    /// The cursor stays where it is; only relative motion is reported.
+    Locked,
+    /// The cursor stays inside the rectangle.
+    Confined(Rect),
 }
 
 /// Logical to physical pixels.
@@ -387,6 +411,42 @@ mod tests {
             Some(ToHost::RequestVSync)
         );
         assert_eq!(decoder.next::<ToHost>().unwrap(), None);
+    }
+
+    #[test]
+    fn constraint_and_relative_motion_round_trip() {
+        let mut wire = Vec::new();
+        let constraints = [
+            Constraint::Free {
+                warp: Some((-3, 900)),
+            },
+            Constraint::Locked,
+            Constraint::Confined(Rect {
+                x: 8,
+                y: 31,
+                w: 1920,
+                h: 1080,
+            }),
+        ];
+        let sent = constraints.map(|constraint| ToHost::Constrain {
+            window: 3,
+            constraint,
+        });
+        for message in &sent {
+            encode(message, &mut wire).unwrap();
+        }
+        let motion = ToGuest::RelativeMotion { dx: -2.5, dy: 14.0 };
+        let mut back = Vec::new();
+        encode(&motion, &mut back).unwrap();
+
+        let mut decoder = Decoder::default();
+        decoder.push(&wire);
+        for message in sent {
+            assert_eq!(decoder.next::<ToHost>().unwrap(), Some(message));
+        }
+        let mut decoder = Decoder::default();
+        decoder.push(&back);
+        assert_eq!(decoder.next::<ToGuest>().unwrap(), Some(motion));
     }
 
     #[test]

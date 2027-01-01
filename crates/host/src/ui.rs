@@ -13,10 +13,12 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 use sameframe_protocol::{ToGuest, ToHost, WindowId};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{GetCurrentProcess, HIGH_PRIORITY_CLASS, SetPriorityClass};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetMessageW,
@@ -24,7 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_SHOWNOACTIVATE, SetForegroundWindow, SetWindowLongPtrW, SetWindowTextW, ShowWindow,
     TranslateMessage, WINDOWPLACEMENT, WM_APP, WM_CLOSE, WNDCLASSEXW,
 };
-use windows::core::HSTRING;
+use windows::core::{BOOL, HSTRING};
 
 use crate::Options;
 use crate::alloc::{Allocated, Allocator, Request};
@@ -67,6 +69,8 @@ struct Window {
     content: (i32, i32),
     /// The last presented frame was opaque.
     opaque: bool,
+    /// Frames go straight to the screen, without composition.
+    direct: bool,
     /// A frame whose present failed, retried on the next tick.
     retry: Option<Frame>,
     minimized: bool,
@@ -92,6 +96,7 @@ impl Window {
             shown: false,
             content: (0, 0),
             opaque: false,
+            direct: false,
             retry: None,
             minimized: false,
             resized: false,
@@ -129,6 +134,11 @@ struct Ui {
 pub fn run(options: &Options, instance: &Instance) -> Result<()> {
     // SAFETY: once, on the UI thread; the shell property store needs COM.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.ok()?;
+    // Frames should not wait behind a busy game; the threads mostly sleep.
+    // SAFETY: changes our own process.
+    if let Err(error) = unsafe { SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS) } {
+        eprintln!("sameframe: cannot raise the process priority: {error}");
+    }
     window::register_class()?;
     let target = message_window()?;
     window::set_target(target);
@@ -161,7 +171,7 @@ pub fn run(options: &Options, instance: &Instance) -> Result<()> {
     let (guest, renderer) = Guest::start(session, vm, poster.clone())?;
     let gpu = Gpu::new(Some(&renderer))?;
     let composition = Composition::new(&gpu)?;
-    let allocator = Allocator::spawn(gpu.d3d12.clone(), vm, poster.clone())?;
+    let allocator = Allocator::spawn(gpu.d3d12.clone(), gpu.heap_flags, vm, poster.clone())?;
     let interval = Duration::from_secs_f64(1000.0 / f64::from(screen.refresh_mhz));
     let vsync = VSync::spawn(interval, move || {
         // SAFETY: posting to a window; it may already be gone at exit.
@@ -307,8 +317,13 @@ impl Ui {
                 if let Err(error) = self.resized(id) {
                     self.quit(Some(error));
                 }
+                self.reclip(id);
             }
-            Intent::Moved(id) | Intent::DpiChanged(id) => self.configure(id),
+            Intent::Moved(id) => {
+                self.configure(id);
+                self.reclip(id);
+            }
+            Intent::DpiChanged(id) => self.configure(id),
             Intent::SizeMove(id, entering) => {
                 if let Err(error) = self.size_move(id, entering) {
                     self.quit(Some(error));
@@ -316,6 +331,13 @@ impl Ui {
             }
             Intent::ThemeChanged => self.theme_changed(),
             Intent::Tick => self.tick(),
+        }
+    }
+
+    /// The pointer constraint's rectangle follows its window.
+    fn reclip(&self, id: WindowId) {
+        if let Some(w) = self.windows.get(&id) {
+            input::reclip(w.hwnd);
         }
     }
 
@@ -414,6 +436,11 @@ impl Ui {
                     eprintln!("sameframe: {error:#}");
                 }
             }
+            ToHost::Constrain { window, constraint } => {
+                if let Some(w) = self.windows.get(&window) {
+                    input::constrain(w.hwnd, constraint);
+                }
+            }
         }
         Ok(())
     }
@@ -466,14 +493,27 @@ impl Ui {
         let Some(surface) = &mut w.surface else {
             return Ok(());
         };
-        match surface.present(frame.generation, frame.index, frame.width, frame.height) {
+        let opaque = frame.opaque || w.data.fullscreen.get();
+        // xdg-shell lets nothing show through a fullscreen window.
+        match surface.present(
+            frame.generation,
+            frame.index,
+            frame.width,
+            frame.height,
+            opaque,
+        ) {
             Ok(_) => {
                 w.retry = None;
                 self.guest.send(ToGuest::Presented {
                     window: id,
                     generation: frame.generation,
                     index: frame.index,
+                    direct: w.direct,
                 });
+                // Replaced buffers may be free already; do not wait for the tick.
+                if let Some(surface) = &mut w.surface {
+                    release(&self.guest, id, surface);
+                }
                 if !w.shown {
                     self.show(id)?;
                 }
@@ -501,6 +541,17 @@ impl Ui {
             if w.data.popup {
                 let _ = ShowWindow(w.hwnd, SW_SHOWNOACTIVATE);
             } else {
+                if w.fullscreen_on_show {
+                    // The opening animation keeps a fullscreen window composed
+                    // for the first fraction of a second.
+                    let disabled = BOOL::from(true);
+                    let _ = DwmSetWindowAttribute(
+                        w.hwnd,
+                        DWMWA_TRANSITIONS_FORCEDISABLED,
+                        std::ptr::from_ref(&disabled).cast(),
+                        size_of_val(&disabled) as u32,
+                    );
+                }
                 let _ = ShowWindow(w.hwnd, SW_SHOW);
                 let _ = SetForegroundWindow(w.hwnd);
             }
@@ -552,19 +603,37 @@ impl Ui {
         }
         for (&id, w) in &mut self.windows {
             if let Some(surface) = &mut w.surface {
-                surface.collect_released(|generation, index| {
-                    self.guest.send(ToGuest::Released {
-                        window: id,
-                        generation,
-                        index,
-                    });
-                });
+                if let Some(direct) = surface.presenter().poll_direct()
+                    && direct != w.direct
+                {
+                    w.direct = direct;
+                    println!(
+                        "sameframe: window {id} {}",
+                        if direct {
+                            "goes straight to the screen"
+                        } else {
+                            "is composed by Windows"
+                        }
+                    );
+                }
+                release(&self.guest, id, surface);
             }
         }
         if std::mem::take(&mut self.vsync_requested) {
             self.guest.send(ToGuest::VSync);
         }
     }
+}
+
+/// Reports the window's replaced buffers the system no longer reads.
+fn release(guest: &Guest, id: WindowId, surface: &mut Surface) {
+    surface.collect_released(|generation, index| {
+        guest.send(ToGuest::Released {
+            window: id,
+            generation,
+            index,
+        });
+    });
 }
 
 /// Gives the window a presentation surface.
