@@ -28,26 +28,11 @@ const MAX_LOG: u64 = 1 << 20;
 const CHECK: &str = r#"command -v sameframe-run >/dev/null || exit 125
 command -v -- "$1" >/dev/null || exit 127"#;
 const RUN: &str = r#"exec sameframe-run "$@""#;
+const BENCH: &str = "/opt/sameframe/bin/sameframe-bench";
 
 pub fn launch(options: &Options, system_mesa: bool, command: &[String]) -> Result<ExitCode> {
-    keep_std_handles_private();
-    let distro = &options.distro;
-    let status = shell(distro, CHECK)
-        .arg(&command[0])
-        .status()
-        .context("cannot run wsl.exe")?;
-    match status.code() {
-        Some(0) => {}
-        Some(125) => bail!("sameframe is not installed in {distro}: run scripts/guest/install.sh"),
-        Some(127) => bail!("{}: command not found in {distro}", command[0]),
-        _ => bail!("cannot run commands in {distro} ({status})"),
-    }
-
-    let log_path = log_path()?;
-    let log = open_log(&log_path)?;
-    ensure_host(options, &log, &log_path)?;
-
-    let mut app = shell(distro, RUN);
+    let log = prepare(options, &command[0])?;
+    let mut app = shell(&options.distro, RUN);
     if system_mesa {
         app.arg("--system-mesa");
     }
@@ -60,6 +45,41 @@ pub fn launch(options: &Options, system_mesa: bool, command: &[String]) -> Resul
         .spawn()
         .context("cannot run wsl.exe")?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// Runs the benchmark in this console.
+pub fn bench(options: &Options) -> Result<ExitCode> {
+    prepare(options, BENCH)?;
+    let status = shell(&options.distro, RUN)
+        .arg(BENCH)
+        .status()
+        .context("cannot run wsl.exe")?;
+    Ok(if status.success() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+/// Checks that the program can run, then makes sure a host serves it. Returns
+/// the log of the background processes.
+fn prepare(options: &Options, program: &str) -> Result<File> {
+    keep_std_handles_private();
+    let distro = &options.distro;
+    let status = shell(distro, CHECK)
+        .arg(program)
+        .status()
+        .context("cannot run wsl.exe")?;
+    match status.code() {
+        Some(0) => {}
+        Some(125) => bail!("sameframe is not installed in {distro}: run `sameframe install`"),
+        Some(127) => bail!("{program}: command not found in {distro}"),
+        _ => bail!("cannot run commands in {distro} ({status})"),
+    }
+    let log_path = log_path()?;
+    let log = open_log(&log_path)?;
+    ensure_host(options, &log, &log_path)?;
+    Ok(log)
 }
 
 /// A login shell, so that commands are found as they are in a terminal.
@@ -116,7 +136,7 @@ fn ensure_host(options: &Options, log: &File, log_path: &Path) -> Result<()> {
     let text = std::fs::read_to_string(log_path).unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
     bail!(
-        "the host did not start. Last lines of {}:\n{}",
+        "the host did not start (after a WSL update, run `sameframe install`). Last lines of {}:\n{}",
         log_path.display(),
         lines[lines.len().saturating_sub(10)..].join("\n")
     )

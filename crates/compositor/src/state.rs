@@ -24,6 +24,7 @@ use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::DmabufState;
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
 use smithay::wayland::output::OutputManagerState;
+use smithay::wayland::presentation::PresentationState;
 use smithay::wayland::selection::data_device::DataDeviceState;
 use smithay::wayland::shell::xdg::XdgShellState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
@@ -169,6 +170,7 @@ pub fn run(
     let dh = display.handle();
 
     let compositor = CompositorState::new::<State>(&dh);
+    PresentationState::new::<State>(&dh, libc::CLOCK_MONOTONIC as u32);
     let shm = ShmState::new::<State>(&dh, vec![]);
     let mut dmabuf = DmabufState::new();
     // The patched Mesa allocates with the driver's implicit layout only.

@@ -21,7 +21,7 @@ use smithay::wayland::selection::data_device::{
 use smithay::wayland::tablet_manager::TabletSeatHandler;
 use smithay::{
     delegate_cursor_shape, delegate_data_device, delegate_dmabuf, delegate_fractional_scale,
-    delegate_output, delegate_seat, delegate_viewporter,
+    delegate_output, delegate_presentation, delegate_seat, delegate_viewporter,
 };
 
 use crate::state::State;
@@ -79,6 +79,7 @@ impl FractionalScaleHandler for State {
 delegate_fractional_scale!(State);
 
 delegate_viewporter!(State);
+delegate_presentation!(State);
 
 impl DmabufHandler for State {
     fn dmabuf_state(&mut self) -> &mut DmabufState {

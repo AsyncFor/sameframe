@@ -1,0 +1,15 @@
+[package]
+name = "sameframe-bench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+anyhow = "1.0.106"
+khronos-egl = { version = "6", features = ["dynamic"] }
+libc = "0.2"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-egl = "0.32"
+wayland-protocols = { version = "0.32", features = ["client"] }

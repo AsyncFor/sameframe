@@ -12,7 +12,12 @@ use smithay::backend::renderer::element::surface::{
 };
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::renderer::utils::{Buffer, RendererSurfaceStateUserData};
-use smithay::desktop::utils::{send_frames_surface_tree, with_surfaces_surface_tree};
+use smithay::desktop::utils::{
+    OutputPresentationFeedback, send_frames_surface_tree, take_presentation_feedback_surface_tree,
+    with_surfaces_surface_tree,
+};
+use smithay::output::Output;
+use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Physical, Point, Size, Transform};
 
@@ -42,7 +47,8 @@ impl State {
                 continue;
             }
             requests.extend(allocate(id, window));
-            if let Err(error) = draw(id, window, &mut self.gfx, &self.waiter) {
+            let drawn = draw(id, window, &mut self.gfx, &self.waiter, &self.output);
+            if let Err(error) = drawn {
                 tracing::error!("cannot render window {id}: {error:#}");
                 window.dirty = false;
             }
@@ -93,7 +99,7 @@ impl State {
     }
 }
 
-fn send_frames(surface: &WlSurface, output: &smithay::output::Output, time: Duration) {
+fn send_frames(surface: &WlSurface, output: &Output, time: Duration) {
     send_frames_surface_tree(surface, output, time, None, |_, _| Some(output.clone()));
 }
 
@@ -133,6 +139,7 @@ fn draw(
     window: &mut HostWindow,
     gfx: &mut Gfx,
     waiter: &Waiter<Frame>,
+    output: &Output,
 ) -> Result<()> {
     if window.rendering || !window.visible {
         return Ok(());
@@ -200,6 +207,15 @@ fn draw(
     drop(framebuffer);
     let generation = ring.generation;
     ring.drew(index);
+    let mut feedback = OutputPresentationFeedback::new(output);
+    take_presentation_feedback_surface_tree(
+        &window.surface,
+        &mut feedback,
+        |_, _| Some(output.clone()),
+        |_, _| wp_presentation_feedback::Kind::empty(),
+    );
+    // One left from a present the host skipped is discarded here.
+    ring.buffers[index].feedback = Some(feedback);
     window.rendering = true;
     window.presented_seq = window.configure_seq;
     let frame = Frame {

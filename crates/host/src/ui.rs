@@ -469,6 +469,11 @@ impl Ui {
         match surface.present(frame.generation, frame.index, frame.width, frame.height) {
             Ok(_) => {
                 w.retry = None;
+                self.guest.send(ToGuest::Presented {
+                    window: id,
+                    generation: frame.generation,
+                    index: frame.index,
+                });
                 if !w.shown {
                     self.show(id)?;
                 }

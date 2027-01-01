@@ -8,7 +8,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const PORT: u32 = 44100;
 /// Number of shared textures per window.
 pub const RING: usize = 3;
@@ -77,6 +77,12 @@ pub enum ToGuest {
         generation: u32,
     },
     Released {
+        window: WindowId,
+        generation: u32,
+        index: u8,
+    },
+    /// The buffer was handed to the Windows compositor.
+    Presented {
         window: WindowId,
         generation: u32,
         index: u8,

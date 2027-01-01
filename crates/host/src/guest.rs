@@ -137,7 +137,7 @@ impl Guest {
         };
         if version != VERSION {
             bail!(
-                "protocol version mismatch: compositor {version}, host {VERSION}; reinstall both"
+                "protocol version mismatch: compositor {version}, host {VERSION}; run `sameframe install`"
             );
         }
 

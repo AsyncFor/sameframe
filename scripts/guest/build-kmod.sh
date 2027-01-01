@@ -1,24 +1,31 @@
 #!/usr/bin/env bash
-# Builds sameframefd.ko against the running WSL kernel. Idempotent; builds under
+# Builds sameframefd.ko against a WSL kernel. Idempotent; builds under
 # ~/.cache/sameframe/kmod, never on the Windows drive.
+#
+# Targets the running kernel and its configuration. Outside WSL (CI), set
+# KERNEL_RELEASE and KERNEL_CONFIG, a path inside the kernel tree such as
+# Microsoft/config-wsl.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 work=${XDG_CACHE_HOME:-$HOME/.cache}/sameframe/kmod
-release=$(uname -r)
+release=${KERNEL_RELEASE:-$(uname -r)}
 tag=linux-msft-wsl-${release%%-*}
-mkdir -p "$work"
-cd "$work"
 
-packages=(build-essential flex bison bc libssl-dev libelf-dev dwarves cpio kmod zstd xz-utils curl)
+packages=(build-essential flex bison bc libssl-dev libelf-dev dwarves cpio kmod python3 zstd xz-utils curl)
 missing=()
 for package in "${packages[@]}"; do
 	dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q 'ok installed' || missing+=("$package")
 done
 if ((${#missing[@]})); then
-	sudo apt-get update
-	sudo apt-get install -y "${missing[@]}"
+	sudo=
+	((EUID == 0)) || sudo=sudo
+	$sudo apt-get update
+	$sudo apt-get install -y "${missing[@]}"
 fi
+[[ ${1:-} != --packages ]] || exit 0
+mkdir -p "$work"
+cd "$work"
 
 # The distribution's gcc yields symbol CRCs the WSL kernel rejects.
 kgcc=$work/gcc-13.2.0
@@ -42,13 +49,17 @@ fi
 
 mk=(ARCH=x86_64 "CROSS_COMPILE=$kgcc/bin/x86_64-linux-" "CC=$kgcc/bin/gcc" LOCALVERSION=)
 if [[ ! -e $tree/.prepared-$release ]]; then
-	zcat /proc/config.gz >"$tree/.config"
+	if [[ -n ${KERNEL_CONFIG:-} ]]; then
+		cp "$tree/$KERNEL_CONFIG" "$tree/.config"
+	else
+		zcat /proc/config.gz >"$tree/.config"
+	fi
 	make -C "$tree" "${mk[@]}" olddefconfig
 	make -C "$tree" "${mk[@]}" -j"$(nproc)" vmlinux modules_prepare
 	cp "$tree/vmlinux.symvers" "$tree/Module.symvers"
 	built=$(cat "$tree/include/config/kernel.release")
 	if [[ $built != "$release" ]]; then
-		echo "built kernel release $built does not match the running $release" >&2
+		echo "built kernel release $built does not match $release" >&2
 		exit 1
 	fi
 	touch "$tree/.prepared-$release"

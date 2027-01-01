@@ -1,0 +1,155 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore: ['**.md']
+  pull_request:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # The WSL kernel the prebuilt module is for (`uname -r`).
+  KERNEL_RELEASE: 6.18.58.1-microsoft-standard-WSL2
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: target/release/sameframe.exe
+
+  # The Linux jobs build inside the distribution the binaries run on.
+  linux:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl build-essential pkg-config \
+            libegl-dev libwayland-dev libxkbcommon-dev
+      - uses: actions/checkout@v7
+      - run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal -c clippy
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p sameframe-compositor -p sameframe-bench --all-targets -- -D warnings
+      - run: cargo build --release -p sameframe-compositor -p sameframe-bench
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: |
+            target/release/sameframe-compositor
+            target/release/sameframe-bench
+
+  # Mesa and the kernel module change rarely and take long, so their results are
+  # cached by everything that goes into them.
+  mesa:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    steps:
+      - uses: actions/checkout@v7
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: sameframe-mesa.tar.gz
+          key: mesa-ubuntu26.04-${{ hashFiles('mesa/*.patch', 'scripts/guest/build-mesa.sh') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          apt-get update
+          apt-get install -y ca-certificates
+          bash scripts/guest/build-mesa.sh
+          tar -C /opt -czf sameframe-mesa.tar.gz sameframe-mesa
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: sameframe-mesa.tar.gz
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mesa
+          path: sameframe-mesa.tar.gz
+
+  kmod:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    steps:
+      - uses: actions/checkout@v7
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: sameframefd.ko
+          key: kmod-${{ env.KERNEL_RELEASE }}-${{ hashFiles('kmod/**', 'scripts/guest/build-kmod.sh') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          apt-get update
+          apt-get install -y ca-certificates
+          KERNEL_CONFIG=Microsoft/config-wsl bash scripts/guest/build-kmod.sh
+          cp "$HOME/.cache/sameframe/kmod/module/sameframefd.ko" .
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: sameframefd.ko
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kmod
+          path: sameframefd.ko
+
+  package:
+    needs: [windows, linux, mesa, kmod]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: in
+      # One file to download: the Linux side is appended to sameframe.exe, and
+      # `sameframe install` unpacks it (crates/host/src/install.rs).
+      - name: Put the Linux side into sameframe.exe
+        run: |
+          prebuilt=bundle/prebuilt
+          mkdir -p "$prebuilt/modules/$KERNEL_RELEASE" bundle/scripts bundle/kmod dist
+          cp -r scripts/guest bundle/scripts/
+          cp -r kmod/sameframefd bundle/kmod/
+          cp in/linux/sameframe-compositor in/linux/sameframe-bench in/mesa/sameframe-mesa.tar.gz "$prebuilt"
+          cp in/kmod/sameframefd.ko "$prebuilt/modules/$KERNEL_RELEASE/"
+          tar -C bundle -czf bundle.tar.gz scripts kmod prebuilt
+          cp in/windows/sameframe.exe dist/
+          python3 - <<'EOF'
+          import struct
+          bundle = open('bundle.tar.gz', 'rb').read()
+          with open('dist/sameframe.exe', 'ab') as exe:
+              exe.write(bundle + struct.pack('<Q', len(bundle)) + b'SFBUNDLE')
+          EOF
+          cd dist && sha256sum sameframe.exe > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: dist
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes

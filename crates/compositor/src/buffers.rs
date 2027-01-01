@@ -5,6 +5,7 @@ use std::os::fd::OwnedFd;
 use anyhow::{Context, Result};
 use sameframe_protocol::RING;
 use smithay::backend::allocator::dmabuf::Dmabuf;
+use smithay::desktop::utils::OutputPresentationFeedback;
 
 use crate::claim;
 use crate::gfx;
@@ -16,6 +17,8 @@ pub struct HostBuffer {
     pub busy: bool,
     /// The ring's frame number of the last rendering into this buffer.
     drawn: Option<u64>,
+    /// What the client wants to hear once the host shows the last rendering.
+    pub feedback: Option<OutputPresentationFeedback>,
 }
 
 pub struct Ring {
@@ -44,6 +47,7 @@ impl Ring {
                 dmabuf: gfx::dmabuf(fd, width, height)?,
                 busy: false,
                 drawn: None,
+                feedback: None,
             });
         }
         let Ok(buffers) = buffers.try_into() else {

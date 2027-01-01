@@ -1,8 +1,13 @@
 //! What the host asks of the compositor.
 
+use std::time::Duration;
+
 use anyhow::{Result, bail};
 use sameframe_protocol::{Rect, ToGuest, ToHost, WindowId, to_logical};
+use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
+use smithay::utils::{Clock, Monotonic};
+use smithay::wayland::presentation::Refresh;
 
 use crate::buffers::Ring;
 use crate::state::State;
@@ -61,6 +66,11 @@ impl State {
                     ring.release(index);
                 }
             }
+            ToGuest::Presented {
+                window,
+                generation,
+                index,
+            } => self.presented(window, generation, index),
             ToGuest::VSync => self.vsync(),
             ToGuest::Configure {
                 window,
@@ -160,6 +170,30 @@ impl State {
                 self.give_up(id);
             }
         }
+    }
+
+    /// Tells the client that its frame reached the Windows compositor.
+    fn presented(&mut self, id: WindowId, generation: u32, index: u8) {
+        let Some(ring) = self.windows.get_mut(&id).and_then(|w| w.ring.as_mut()) else {
+            return;
+        };
+        if ring.generation != generation {
+            return;
+        }
+        let buffer = ring.buffers.get_mut(usize::from(index));
+        let Some(mut feedback) = buffer.and_then(|buffer| buffer.feedback.take()) else {
+            return;
+        };
+        let refresh_mhz = self
+            .output
+            .current_mode()
+            .map_or(60_000, |mode| mode.refresh);
+        feedback.presented(
+            Clock::<Monotonic>::new().now(),
+            Refresh::fixed(Duration::from_secs_f64(1000.0 / f64::from(refresh_mhz))),
+            0,
+            wp_presentation_feedback::Kind::empty(),
+        );
     }
 
     fn configure(&mut self, id: WindowId, configure: Configure) {
