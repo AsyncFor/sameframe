@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use sameframe_protocol::{ToGuest, ToHost, WindowId};
@@ -43,6 +43,37 @@ use crate::vsync::VSync;
 use crate::window::{self, Intent, WM_WAKE, WindowData};
 
 const WM_TICK: u32 = WM_APP + 1;
+/// How long a change in how frames reach the screen must hold to be reported.
+const SETTLED: Duration = Duration::from_secs(1);
+
+/// Whether a window's frames go straight to the screen, without composition.
+#[derive(Default)]
+struct Scanout {
+    direct: bool,
+    /// The state last reported.
+    reported: bool,
+    /// When `direct` last changed.
+    since: Option<Instant>,
+}
+
+impl Scanout {
+    /// Takes the newest verdict and returns a state worth reporting: a new one
+    /// that has held, as Windows can switch many times a second.
+    fn update(&mut self, verdict: Option<bool>, now: Instant) -> Option<bool> {
+        if let Some(direct) = verdict
+            && direct != self.direct
+        {
+            self.direct = direct;
+            self.since = Some(now);
+        }
+        let settled = self.since.is_some_and(|since| now - since >= SETTLED);
+        if !settled || self.direct == self.reported {
+            return None;
+        }
+        self.reported = self.direct;
+        Some(self.direct)
+    }
+}
 
 /// A frame the guest sent.
 #[derive(Clone, Copy)]
@@ -69,8 +100,7 @@ struct Window {
     content: (i32, i32),
     /// The last presented frame was opaque.
     opaque: bool,
-    /// Frames go straight to the screen, without composition.
-    direct: bool,
+    scanout: Scanout,
     /// A frame whose present failed, retried on the next tick.
     retry: Option<Frame>,
     minimized: bool,
@@ -96,7 +126,7 @@ impl Window {
             shown: false,
             content: (0, 0),
             opaque: false,
-            direct: false,
+            scanout: Scanout::default(),
             retry: None,
             minimized: false,
             resized: false,
@@ -508,7 +538,7 @@ impl Ui {
                     window: id,
                     generation: frame.generation,
                     index: frame.index,
-                    direct: w.direct,
+                    direct: w.scanout.direct,
                 });
                 // Replaced buffers may be free already; do not wait for the tick.
                 if let Some(surface) = &mut w.surface {
@@ -603,10 +633,8 @@ impl Ui {
         }
         for (&id, w) in &mut self.windows {
             if let Some(surface) = &mut w.surface {
-                if let Some(direct) = surface.presenter().poll_direct()
-                    && direct != w.direct
-                {
-                    w.direct = direct;
+                let verdict = surface.presenter().poll_direct();
+                if let Some(direct) = w.scanout.update(verdict, Instant::now()) {
                     println!(
                         "sameframe: window {id} {}",
                         if direct {
@@ -663,4 +691,23 @@ fn set_app_id(window: HWND, app_id: &str) -> Result<()> {
         store.Commit()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scanout_is_reported_once_it_settles() {
+        let start = Instant::now();
+        let at = |milliseconds| start + Duration::from_millis(milliseconds);
+        let mut scanout = Scanout::default();
+        for step in 0..50 {
+            assert_eq!(scanout.update(Some(step % 2 == 0), at(step * 40)), None);
+        }
+        assert_eq!(scanout.update(Some(true), at(2000)), None);
+        assert_eq!(scanout.update(None, at(2999)), None);
+        assert_eq!(scanout.update(None, at(3000)), Some(true));
+        assert_eq!(scanout.update(Some(true), at(5000)), None);
+    }
 }

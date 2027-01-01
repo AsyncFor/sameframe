@@ -45,9 +45,11 @@ CARGO_TARGET_DIR=$HOME/.cache/sameframe/target \
 2. `sameframe doctor`: presentation, pixel contents, 300 frames with a reallocation.
 3. `sameframe bench`, `bench --uncapped` and `bench --fullscreen`: end to end, under 2 s
    each. Compare before and after for performance work.
-4. A real app: `sameframe weston-simple-egl`; the log says `client buffer: dmabuf`.
+4. A real app: `sameframe weston-simple-egl`; the output says `client buffer: dmabuf`.
 
-Log: `%LOCALAPPDATA%\sameframe\sameframe.log`.
+Only debug builds of the host write `%LOCALAPPDATA%\sameframe\sameframe.log`
+(`cargo install --debug --path crates/host`). With a release build, run
+`sameframe host` in a console, redirected to a file if needed.
 
 ## Rules
 

@@ -4,7 +4,7 @@
 use std::fs::{File, OpenOptions};
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 
 use anyhow::{Context, Result, bail};
@@ -36,11 +36,11 @@ pub fn launch(options: &Options, system_mesa: bool, command: &[String]) -> Resul
     if system_mesa {
         app.arg("--system-mesa");
     }
-    // The application outlives this process; its output goes to the log.
+    // The application outlives this process.
     app.args(command)
         .stdin(Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log)
+        .stdout(output(log.as_ref())?)
+        .stderr(output(log.as_ref())?)
         .creation_flags(CREATE_NO_WINDOW.0)
         .spawn()
         .context("cannot run wsl.exe")?;
@@ -63,8 +63,8 @@ pub fn bench(options: &Options, arguments: &[String]) -> Result<ExitCode> {
 }
 
 /// Checks that the program can run, then makes sure a host serves it. Returns
-/// the log of the background processes.
-fn prepare(options: &Options, program: &str) -> Result<File> {
+/// the log of the background processes; release builds keep none.
+fn prepare(options: &Options, program: &str) -> Result<Option<(File, PathBuf)>> {
     keep_std_handles_private();
     let distro = &options.distro;
     let status = shell(distro, CHECK)
@@ -77,10 +77,21 @@ fn prepare(options: &Options, program: &str) -> Result<File> {
         Some(127) => bail!("{program}: command not found in {distro}"),
         _ => bail!("cannot run commands in {distro} ({status})"),
     }
-    let log_path = log_path()?;
-    let log = open_log(&log_path)?;
-    ensure_host(options, &log, &log_path)?;
+    let log = if cfg!(debug_assertions) {
+        Some(open_log()?)
+    } else {
+        None
+    };
+    ensure_host(options, log.as_ref())?;
     Ok(log)
+}
+
+/// Where a background process writes.
+fn output(log: Option<&(File, PathBuf)>) -> Result<Stdio> {
+    Ok(match log {
+        Some((file, _)) => file.try_clone()?.into(),
+        None => Stdio::null(),
+    })
 }
 
 /// A login shell, so that commands are found as they are in a terminal.
@@ -91,7 +102,7 @@ fn shell(distro: &str, script: &str) -> Command {
 }
 
 /// Returns once a host serves the distribution.
-fn ensure_host(options: &Options, log: &File, log_path: &Path) -> Result<()> {
+fn ensure_host(options: &Options, log: Option<&(File, PathBuf)>) -> Result<()> {
     let ready = instance::ready_event(&options.distro)?;
     // SAFETY: our own handle.
     if unsafe { WaitForSingleObject(ready.0, 0) } == WAIT_OBJECT_0 {
@@ -108,8 +119,8 @@ fn ensure_host(options: &Options, log: &File, log_path: &Path) -> Result<()> {
         .arg("host")
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log.try_clone()?)
+        .stdout(output(log)?)
+        .stderr(output(log)?)
         .creation_flags(CREATE_NO_WINDOW.0)
         .spawn()
         .context("cannot start the host")?;
@@ -120,10 +131,7 @@ fn ensure_host(options: &Options, log: &File, log_path: &Path) -> Result<()> {
         return Ok(());
     }
     if woke == WAIT_TIMEOUT {
-        bail!(
-            "the host did not start within 60 s; see {}",
-            log_path.display()
-        );
+        bail!("the host did not start within 60 s; run `sameframe host` to see why");
     }
     let status = child.wait()?;
     if status.code() == Some(ALREADY_RUNNING.into()) {
@@ -134,32 +142,35 @@ fn ensure_host(options: &Options, log: &File, log_path: &Path) -> Result<()> {
         }
         bail!("a host for another distribution is running; run `sameframe stop` first");
     }
-    let text = std::fs::read_to_string(log_path).unwrap_or_default();
+    let Some((_, path)) = log else {
+        bail!(
+            "the host did not start (after a WSL update, run `sameframe install`); run `sameframe host` to see why"
+        );
+    };
+    let text = std::fs::read_to_string(path).unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
     bail!(
         "the host did not start (after a WSL update, run `sameframe install`). Last lines of {}:\n{}",
-        log_path.display(),
+        path.display(),
         lines[lines.len().saturating_sub(10)..].join("\n")
     )
 }
 
-fn log_path() -> Result<PathBuf> {
+fn open_log() -> Result<(File, PathBuf)> {
     let base = std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is not set")?;
     let directory = PathBuf::from(base).join("sameframe");
     std::fs::create_dir_all(&directory)
         .with_context(|| format!("cannot create {}", directory.display()))?;
-    Ok(directory.join("sameframe.log"))
-}
-
-fn open_log(path: &Path) -> Result<File> {
-    if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_LOG) {
-        let _ = std::fs::remove_file(path);
+    let path = directory.join("sameframe.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_LOG) {
+        let _ = std::fs::remove_file(&path);
     }
-    OpenOptions::new()
+    let file = OpenOptions::new()
         .create(true)
         .append(true)
-        .open(path)
-        .with_context(|| format!("cannot open {}", path.display()))
+        .open(&path)
+        .with_context(|| format!("cannot open {}", path.display()))?;
+    Ok((file, path))
 }
 
 /// Keeps the background processes from inheriting our console or pipes, which

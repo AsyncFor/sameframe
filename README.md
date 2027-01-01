@@ -60,7 +60,7 @@ Apps started from a terminal that was opened with sameframe use it too.
 For native Linux games using OpenGL or OpenGL ES on Wayland:
 
 - A fullscreen game's frames go straight to the screen, skipping the Windows
-  compositor, where Windows allows it. The log says which happens.
+  compositor, where Windows allows it. `sameframe bench --fullscreen` shows whether it does.
 - A game can lock or confine the mouse and read raw mouse movement while its window is
   in front. Alt+Tab frees the mouse.
 
@@ -84,7 +84,10 @@ screen       0% of frames went straight to the screen
 
 ## Troubleshooting
 
-- Output of the host and of the applications: `%LOCALAPPDATA%\sameframe\sameframe.log`.
+- Release builds write no log. To see the host's messages, run `sameframe stop`, then
+  `sameframe host` in a console. To see an application's, start it with `sameframe-run`
+  in a WSL terminal. Debug builds (`cargo install --debug --path crates/host`) write
+  both to `%LOCALAPPDATA%\sameframe\sameframe.log`.
 - `sameframe stop`, then `sameframe doctor` names the step that fails.
 - An app draws wrongly: try `sameframe --system-mesa <app>` (slower, copies frames).
 
